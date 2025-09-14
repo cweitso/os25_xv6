@@ -91,3 +91,22 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+uint64
+sys_trace()
+{
+  /*
+  for(int i=0;i<7;i++){
+    int temp;
+    argint(i, &temp);
+    printf("a%d=%d\n", i, temp);
+  }*/
+
+  int n;
+  argint(0, &n);
+  //myproc()->trapframe->a0;
+
+  if(n < 0)return -1;
+  myproc()->tracemask = n;
+  return 0;
+}
