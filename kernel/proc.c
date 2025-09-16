@@ -655,6 +655,28 @@ either_copyin(void *dst, int user_src, uint64 src, uint64 len)
   }
 }
 
+// Calculate the number of non-UNUSED processes
+uint64
+nproc(void)
+{
+  struct proc *p; 
+  uint64 count = 0; 
+
+  // NPROC = 64, maximum number of processes
+  for(p = proc; p < &proc[NPROC]; p++){ // iterate through the process array by addresses with a pointer
+    acquire(&p->lock);
+    if(p->state != UNUSED){
+      count++;
+    }
+    release(&p->lock);
+  }
+
+  // DEBUG
+  printf("nproc: active_processes=%d\n", count);
+
+  return count;
+}
+
 // Print a process listing to console.  For debugging.
 // Runs when user types ^P on console.
 // No lock to avoid wedging a stuck machine further.

@@ -80,3 +80,26 @@ kalloc(void)
     memset((char*)r, 5, PGSIZE); // fill with junk
   return (void*)r;
 }
+
+// Calculate free memory
+// kmem is a global memory management structure
+uint64
+freemem(void)
+{
+  struct run *r;
+  uint64 free_pages = 0;
+
+  acquire(&kmem.lock);
+  r = kmem.freelist; 
+  while(r) {
+    free_pages++;
+    r = r->next; 
+  }
+  release(&kmem.lock);
+
+  // DEBUG
+  printf("freemem: free_pages=%d, total_bytes=%d\n",
+          free_pages, free_pages * PGSIZE); 
+
+  return free_pages * PGSIZE; // 4096 bytes per page
+}
