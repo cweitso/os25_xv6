@@ -137,8 +137,7 @@ kernel/sysproc.c的其他函式多採用前者，我們查閱資料後，推論a
     ```c
       exec(nargv[0], nargv);
     ```
-    呼叫system call exec
-    和trace syscall相同，會經過前述的2~5步，分別是:
+    trace syscall完成後，trace的指令還沒完成。以`trace 32 grep hello README`為例，這裡trace 32完成後，`grep hello README`會再呼叫exec syscall。和trace syscall相同，從user space呼叫後，會經過前述的2~5步，分別是:
     - user/usys.S/exec # 觸發ecall，由cpu接手
     - kernel/trampoline.S/uservec # cpu跳到這裡的記憶體位置，register儲存等處理
     - kernel/trap.c/usertrap()
