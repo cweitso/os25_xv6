@@ -12,10 +12,9 @@ make不起來
     - add in kernel/syscall.h ln 23: #define SYS_trace 22
     - result: 
 makefile成功make起來，執行trace 32 grep hello README之後，會有下面的錯誤(和hint描述相同)
-解釋: 已將user space會用到的system call interface都做完了，但是kenrel space還沒實作而導致
+解釋: 已將user space會用到的system call interface都做完了，但是kenrel space還沒實作而導致。此處執行到kernel/syscall.c/syscall(), ln180 printf("%d %s: unknown sys call %d\n", p->pid, p->name, num);
 ![image](https://i.ibb.co/KpbSscqy/upload-bd12a4d81b1c00fd3d5a50c92d9d600e.png)
-    - trace: kernel/syscall.c ln132 syscall(), ln143 printf("%d %s: unknown sys call %d\n",
-condition: ln138 if(num > 0 && num < NELEM(syscalls) && syscalls[num])
+
 - hint3:
     - kernel/proc.h ln107 新增tracemask變數，記錄input
     - kernel/sysproc.c/sys_trace() ln95-103, 用a0輸入，存到tracemask
@@ -91,13 +90,13 @@ kernel/sysproc.c的其他函式多採用前者，我們查閱資料後，推論a
     jr t0
     ```
     stvec register指向trap handler address，這是一塊user/kernel page table都有，位址相同、內容相同的handler code，這部分的code就是uservec。在user/kernel位址相同的話，代表切換模式後可以繼續使用同樣的位址空間
-    uservec從22行到98行，將user program的register存至trapframe, 再將kernel page
+    uservec從22行到98行，將user program的register存至trapframe, 再fetch kernel page table
     
 4. `kernel/trap.c/usertrap()`
     ```
     ln67 syscall()
     ```
-    
+    這裡將pc, sepc存起來
 5. `kernel/syscall.c/syscall()`
     ```c
     ln 104 extern uint64 sys_trace(void);
@@ -118,7 +117,7 @@ kernel/sysproc.c的其他函式多採用前者，我們查閱資料後，推論a
     ```
     任何一種syscall都會來到這裡，並依照syscall num(儲存在a7)，來決定接著要呼叫哪一個syscall。這裡的實作採用array mapping，例如這裡syscall num是22，就呼叫對應的sys_trace()
     
-6. `kernel/sysproc.c/sys_trace`
+6. `kernel/sysproc.c/sys_trace()`
     ```c
     ln95
     uint64
@@ -132,11 +131,21 @@ kernel/sysproc.c的其他函式多採用前者，我們查閱資料後，推論a
       return 0;
     }
     ```
-    這裡就是trace syscall的最終實作，實作的目標就是把一開始輸入的參數，設定到這個process的trapframe的tracemask上(簡單說就是讓process，多一個變數可以去查，他一開始到底設定了什麼tracemask。而tracemask就代表我們想要trace什麼樣的syscall)
-    值得注意的是argint(0, &n);對於讀取第0個輸入參數，另一個寫法是n = myproc()->trapframe->a0;
-kernel/sysproc.c的其他函式多採用前者，我們查閱資料後，推論argint(k, &temp)應該是用於取得第k個輸入參數的方法，這個方法提供了一個抽象層，讓開發者可以直接使用這個函式。
-潛在的問題是，第0個參數是否一定存在a0 register，還有若去存取第2,3,4...個參數，可能會要額外的方法去處理。因此用argint可以多一層抽象，讓開發者有更多的彈性。也就是在kernel code的大多時候，使用argint存取，若硬體的register有所更動，只要對argint一個函式進行修改，即可讓所有的程式繼續work
+    將input parameter的第0個，存在process table的tracemask下
 
+7. `user/trace.c/exec()`
+    ```c
+      exec(nargv[0], nargv);
+    ```
+    呼叫system call exec
+    和trace syscall相同，會經過前述的2~5步，分別是:
+    - user/usys.S/exec # 觸發ecall，由cpu接手
+    - kernel/trampoline.S/uservec # cpu跳到這裡的記憶體位置，register儲存等處理
+    - kernel/trap.c/usertrap()
+    - kernel/syscall.c/syscall() # 所有的syscall都會在這邊處理，並呼叫對應的
+    
+8. `kernel/exec.c/exec()`
+    這裡就是exec syscall 實作
 
 # 2. Add a new system call: sysinfo
 
