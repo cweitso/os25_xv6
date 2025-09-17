@@ -119,9 +119,8 @@ sys_sysinfo(void)
   struct sysinfo info;
   struct proc *p = myproc();
 
-  if(argaddr(0, &addr) < 0)
-    return -1; 
-
+  argaddr(0, &addr);
+  
   // Collect required system info
   info.freemem = freemem();
   info.nproc = nproc(); 

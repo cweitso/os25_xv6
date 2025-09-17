@@ -98,8 +98,8 @@ freemem(void)
   release(&kmem.lock);
 
   // DEBUG
-  printf("freemem: free_pages=%d, total_bytes=%d\n",
-          free_pages, free_pages * PGSIZE); 
+  // printf("freemem: free_pages=%d, total_bytes=%d\n",
+          // free_pages, free_pages * PGSIZE); 
 
   return free_pages * PGSIZE; // 4096 bytes per page
 }

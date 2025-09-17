@@ -138,7 +138,7 @@ char*           strncpy(char*, const char*, int);
 // syscall.c
 void            argint(int, int*);
 int             argstr(int, char*, int);
-int             argaddr(int, uint64 *); // void            argaddr(int, uint64 *); Edit due to kernel/sysproc.c/sys_sysinfo def
+void            argaddr(int, uint64 *); 
 int             fetchstr(uint64, char*, int);
 int             fetchaddr(uint64, uint64*);
 void            syscall();

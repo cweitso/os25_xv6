@@ -672,7 +672,7 @@ nproc(void)
   }
 
   // DEBUG
-  printf("nproc: active_processes=%d\n", count);
+  // printf("nproc: active_processes=%d\n", count);
 
   return count;
 }

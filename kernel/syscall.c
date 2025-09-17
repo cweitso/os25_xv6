@@ -62,11 +62,10 @@ argint(int n, int *ip)
 // Retrieve an argument as a pointer.
 // Doesn't check for legality, since
 // copyin/copyout will do that.
-int // void; Edit due to kernel/sysproc.c/sys_sysinfo def
+void
 argaddr(int n, uint64 *ip)
 {
   *ip = argraw(n);
-  return 0; 
 }
 
 // Fetch the nth word-sized system call argument as a null-terminated string.
