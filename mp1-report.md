@@ -148,79 +148,40 @@ kernel/sysproc.c的其他函式多採用前者，我們查閱資料後，推論a
 
 # 2. Add a new system call: sysinfo
 
-## Trace Code
+## Implementation - sysinfo
 
-```
-User program: sysinfo(&info)
-     ↓
-user/usys.S (system call stub)
-     ↓
-kernel/trampoline.S/uservec (trap handler)
-     ↓
-kernel/trap.c/usertrap() (trap processing)
-     ↓
-kernel/syscall.c/syscall() (system call dispatcher)
-     ↓
-kernel/sysproc.c/sys_sysinfo() (our implementation)
-     ↓
-freemem() ────→ Traverse free memory linked list
-     ↓
-nproc() ──────→ Traverse process array
-     ↓
-copyout() ────→ Copy data to user space
+## Step 1: Implement Hints
 
-```
+### Hint 1: 修改 Makefile
 
-## Implementation Steps
-
-### Step 1: Modify Makefile
-
-### **[Hint 1][Hint 2] Add test program to `UPROGS`:**
+#### 把 $U/_sysinfotest 加進 UPROGS
 
 ```makefile
-UPROGS=\\
+UPROGS=\
 	...
-	$U/_sysinfotest\\
+	$U/_sysinfotest\
 	...
 ```
 
-**Expected Result**: Running `make qemu` will fail because `user/sysinfotest.c` cannot compile yet.
+執行 make qemu 會失敗，因為 user/sysinfotest.c 還無法編譯
 
----
+### Hint 2: 建立 sysinfo system call infrastructure
 
-### Step 2: Review kernel/sysinfo.h
-
-### **Confirm the structure definition (already predefined):**
+#### 2-1. 修改 user/user.h
 
 ```c
-struct sysinfo {
-  uint64 freemem;   // bytes of free memory
-  uint64 nproc;     // number of processes with state != UNUSED
-};
-```
-
----
-
-### Step 3: Add System Call Infrastructure
-
-### **[Hint 2][Hint 3] Modify user/user.h**
-
-```c
-// Forward declare structure and add function prototype
 struct sysinfo;
 int sysinfo(struct sysinfo *);
 ```
 
-**Expected Result**: Running `sysinfotest` will fail because the system call isn't implemented in the kernel yet.
-
-### **Modify user/usys.pl**
+#### **2-2. 修改 user/usys.pl**
 
 ```perl
 # Add sysinfo stub
 entry("sysinfo");
 ```
 
-### **Modify kernel/syscall.h**
+#### **2-3. 修改 kernel/syscall.h**
 
 ```c
 // Add system call number
@@ -228,32 +189,118 @@ entry("sysinfo");
 #define SYS_sysinfo 23
 ```
 
-### **[Hint 6] Modify kernel/syscall.c**
+#### **2-4. 修改 kernel/syscall.c**
 
 ```c
-// Add prototypes for the functions that handle system calls
+// Add to handle system calls
 extern uint64 sys_sysinfo(void);
 
 // Add to syscalls array
 static uint64 (*syscalls[])(void) = {
-    ...
+    // ...
     [SYS_sysinfo] sys_sysinfo,
-    ...
-};
-
-// If trace feature exists, also add to name array
-static char *syscalls_name[] = {
-    ...
-    [SYS_sysinfo] "sysinfo",
-    ...
+    // ...
 };
 ```
 
----
+### Hint 3: 執行 sysinfotest.c
 
-### Step 4: Implement Helper Functions
+執行會失敗，因為 kernel 裡根本還沒實作這個 system call
 
-### **[Hint 7] Add freemem() function in kernel/kalloc.c**
+### Hint 4: 使用 copyout() 將結構體複製回使用者空間
+
+#### 4-1. 參考 sys_fstat() (kernel/sysfile.c) + filestat() (kernel/file.c) 模式
+
+```c
+// kernel/sysfile.c
+uint64 sys_fstat(void) {
+    uint64 st; // Store user space address value
+    argaddr(1, &st); // Get user space address
+    return filestat(f, st); // Forawrd to filestat
+}
+
+// kernel/file.c
+int filestat(struct file *f, uint64 addr) {
+    struct stat st;
+    stati(f->ip, &st); // Fill file information
+    // Use copyout to transfer data
+    copyout(p->pagetable, addr, (char *)&st, sizeof(st));
+}
+```
+
+#### 4-2. copyout() (kernel/vm.c) 的定義如下
+
+```c
+// Copy from kernel to user.
+// Copy len bytes from src to virtual address dstva in a given page table.
+// Return 0 on success, -1 on error.
+int
+copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
+{
+    // ...
+}
+```
+
+#### 4-3. 因此 kernel/sysproc.c/sys_sysinfo() 的實作如下
+
+```c
+uint64
+sys_sysinfo(void)
+{
+  uint64 addr; // Store user space address value
+  struct sysinfo info; 
+  struct proc *p = myproc();
+
+  argaddr(0, &addr); // Get user space address
+  
+  // Fill required system information
+  info.freemem = freemem();
+  info.nproc = nproc(); 
+
+  // Transfer data to user space
+  if(copyout(p->pagetable, addr, (char *)&info, sizeof(info)) < 0)
+      return -1; 
+  
+  return 0; 
+}
+```
+
+**補充：**
+
+- p->pagetable: 當前 process 的 page table，用來作位址轉換
+- addr: user space 的目標虛擬位址
+- &info: kernel space 來源資料的位址
+- sizeof(info): 確保複製正確的資料大小
+
+### Hint 5: 確保 sysinfo 運行順利的回傳機制設定
+
+#### 承 4-3
+
+### Hint 6: 確保 sysinfo 能被 trace 追蹤
+
+#### **修改 kernel/syscall.c**
+
+```c
+// Important step for the trace system call to trace
+static char *syscalls_name[] = {
+    // ...
+    [SYS_sysinfo] "sysinfo",
+    // ...
+};
+```
+
+### Hint 7: 在 kernel/kalloc.c 中加入 freemem() function
+
+#### 實作 freemem() 與 nproc() function
+
+**前情提要：** 其實程式碼中早已在 kernel/sysinfo.h 定義了 struct sysinfo，其中包含 freemem 和 nproc ，而我們需要實作對應的 freemem() 和 nproc() 函數來取得這些值
+
+```c
+struct sysinfo {
+  uint64 freemem;   // amount of free memory (bytes)
+  uint64 nproc;     // number of process (with state "not" UNUSED)
+};
+```
 
 ```c
 // Calculate unused memory
@@ -271,17 +318,16 @@ freemem(void)
   }
   release(&kmem.lock);
 
-  // DEBUG OUTPUT (remove in final version)
-  printf("freemem: free_pages=%d, total_bytes=%d\\n",
-          free_pages, free_pages * PGSIZE);
+  // DEBUG OUTPUT (will remove in final version)
+  // printf("freemem: free_pages=%d, total_bytes=%d\\\\n",
+          // free_pages, free_pages * PGSIZE);
 
   return free_pages * PGSIZE; // 4096 bytes per page
 }
+
 ```
 
-**Detailed Explanation:**
-
-xv6 uses a free list to manage unused memory pages:
+**補充：** xv6 使用 freelist 來管理未使用的記憶體頁面
 
 ```c
 // kernel/kalloc.c
@@ -296,16 +342,10 @@ struct {
 struct run {
   struct run *next;  // Points to next free page
 };
-```
-
-**Memory linked list diagram:**
 
 ```
-kmem.freelist → [Page1] → [Page2] → [Page3] → NULL
-                 next      next      next
-```
 
-### **[Hint 8]** Add nproc() function in kernel/proc.c
+### Hint 8: 在 kernel/proc.c 中加入 nproc() function
 
 ```c
 // Calculate number of non-unused processes
@@ -316,7 +356,7 @@ nproc(void) // number of process
   uint64 count = 0; // Counter for active processes
 
   // NPROC = 64, maximum 64 processes
-  // Ensure p is still within array bounds
+  // Ensure p is within array bounds
   for(p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
     if(p->state != UNUSED) {
@@ -324,117 +364,35 @@ nproc(void) // number of process
     }
     release(&p->lock);
   }
+  // DEBUG OUTPUT (will remove in final version)
+  // printf("nproc: active_processes=%d\\n", count);
 
   return count;
 }
-```
-
-**Memory layout:**
 
 ```
-proc[0]  proc[1]  proc[2]  ...  proc[63]  proc[64]
-  ↑                               ↑         ↑
- proc                         &proc[63]  &proc[NPROC]
-```
 
----
-
-### Step 5: Declare Functions in kernel/defs.h
-
-### **[Hint 9]**
+### Hint 9: 在 kernel/defs.h 中 declare 以上兩個新 functions
 
 ```c
 // kalloc.c
-uint64          freemem(void);  // New added
+uint64          freemem(void);  
 // proc.c
-uint64          nproc(void);    // New added
-// syscall.c
-int             argaddr(int, uint64 *); // Fix: change from void to int
+uint64          nproc(void);   
 ```
 
----
+## Step 2: Correct Details
 
-### Step 6: Check argaddr Implementation in syscall.c
+### kernel/sysproc.c/sys_sysinfo() 需要使用 struct sysinfo 這個 DS
+
+因此要把 #include "sysinfo.h" 定義在 sysproc.c 的開頭當中，讓編譯器知道這個結構的定義
 
 ```c
-void
-argaddr(int n, uint64 *ip)
-{
-  *ip = argraw(n);
-}
+// kernel/sysproc.c
+#include "sysinfo.h"
 ```
 
----
-
-### Step 7: Implement sys_sysinfo Function
-
-### **[Hint 4][Hint 5]** Add includes to kernel/sysproc.c
-
-```c
-#include "types.h"
-#include "riscv.h"
-#include "defs.h"
-#include "param.h"
-#include "memlayout.h"
-#include "spinlock.h"
-#include "proc.h"
-#include "sysinfo.h"  // Important: include sysinfo.h
-```
-
-### Implement the system call
-
-```c
-// Needs to copy a struct sysinfo back to user space
-uint64
-sys_sysinfo(void)
-{
-  uint64 addr;
-  struct sysinfo info;
-  struct proc *p = myproc();
-
-  // Get userspace pointer
-  argaddr(0, &addr); 
-
-  // Collect sysinfo
-  info.freemem = freemem(); // call kalloc.c function
-  info.nproc = nproc(); // call proc.c function
-
-  // Copyout the struct to userspace
-  if(copyout(p->pagetable, addr, (char *)&info, sizeof(info)) < 0)
-    return -1;
-
-  return 0;
-}
-```
-
-**Detailed Explanation:**
-
-**Function execution flow:**
-
-1. **`argaddr(0, &addr)`**: Get the 0th parameter (user-passed pointer), store address in `addr` variable
-2. **`info.freemem = freemem()`**: Call memory statistics function
-3. **`info.nproc = nproc()`**: Call process statistics function
-4. **`copyout()`**: Copy data from kernel space to user space
-    - `p->pagetable`: Current process's page table
-    - `addr`: Target address in user space
-    - `(char *)&info`: Source data in kernel space
-    - `sizeof(info)`: Size of data to copy
-
-**Memory operation diagram:**
-
-```
-Kernel Space:                     User Space:
-┌─────────────────┐           ┌─────────────────┐
-│  struct sysinfo │           │  struct sysinfo │
-│      info       │ copyout() │   (user's)      │
-│  freemem: 8192  │  ──────→  │  freemem: 8192  │
-│  nproc: 5       │           │  nproc: 5       │
-└─────────────────┘           └─────────────────┘
-        ↑                              ↑
-Kernel space variable         User-passed address
-```
-
-## Compilation and Testing
+## Step 3: Compilation and Testing
 
 ### Build and Run
 
@@ -449,25 +407,335 @@ make qemu
 sysinfotest
 ```
 
-## Test Program Analysis
+### Result
 
-The `sysinfotest.c` program performs three main tests:
+<a href="https://ibb.co/7JN13JJ8"><img src="https://i.ibb.co/qMFrHMMX/2025-09-19-1-59-21.png" alt="2025-09-19-1-59-21" border="0"></a>
 
-**1. `testcall()` - Basic Call Test**
+## Step 4: Test Program Analysis
 
-- Test normal `sysinfo()` call functionality
-- Test error handling for invalid parameters
-- Verify system call returns expected values
+### sysinfotest 主程式到底在做些什麼？
 
-**2. `testmem()` - Memory Test**
+#### 主程式 main
 
-- Use `countfree()` to exhaust all available memory
-- Verify `sysinfo()` returns 0 when memory is exhausted
-- Test impact of memory allocation/deallocation on statistics
-- Ensure memory counting is accurate
+```c
+int
+main(int argc, char *argv[])
+{
+  printf("sysinfotest: start\n");
+  testcall();
+  testmem();
+  testproc();
+  printf("sysinfotest: OK\n");
+  exit(0);
+}
+```
 
-**3. `testproc()` - Process Count Test**
+main() 按順序執行三個測試階段，模擬完整的 system call 的 test flow
 
-- Test impact of `fork()` on process count
-- Verify correct process count after child process ends
-- Ensure process counting handles process lifecycle correctly
+1. 基本功能測試
+2. 驗證記憶體統計準確性
+3. 檢查程序數量計算
+
+所有測試通過後輸出 OK ，任何一個階段失敗都會導致程式停下來
+
+#### sinfo
+
+```c
+void
+sinfo(struct sysinfo *info) {
+  if (sysinfo(info) < 0) {
+    printf("FAIL: sysinfo failed");
+    exit(1);
+  }
+}
+```
+
+sinfo() 是包裝函數，簡化錯誤處理，因此呼叫 sysinfo()，返回值 < 0 就印錯誤並 exit
+
+#### testcall()
+
+```c
+void
+testcall() {
+  struct sysinfo info;
+  
+  if (sysinfo(&info) < 0) {
+    printf("FAIL: sysinfo failed\n");
+    exit(1);
+  }
+
+  if (sysinfo((struct sysinfo *) 0xeaeb0b5b00002f5e) !=  0xffffffffffffffff) {
+    printf("FAIL: sysinfo succeeded with bad argument\n");
+    exit(1);
+  }
+}
+```
+
+testcall() 測試參數驗證
+
+測試兩種情況：正常呼叫傳入有效指標應該成功（return 0），傳入無效位址 0xeaeb0b5b00002f5e 應失敗（return -1）
+
+#### testmem()
+
+```c
+void
+testmem() {
+  struct sysinfo info;
+  uint64 n = countfree();
+  
+  sinfo(&info);
+
+  if (info.freemem!= n) {
+    printf("FAIL: free mem %d (bytes) instead of %d\n", info.freemem, n);
+    exit(1);
+  }
+  
+  if((uint64)sbrk(PGSIZE) == 0xffffffffffffffff){
+    printf("sbrk failed");
+    exit(1);
+  }
+
+  sinfo(&info);
+    
+  if (info.freemem != n-PGSIZE) {
+    printf("FAIL: free mem %d (bytes) instead of %d\n", n-PGSIZE, info.freemem);
+    exit(1);
+  }
+  
+  if((uint64)sbrk(-PGSIZE) == 0xffffffffffffffff){
+    printf("sbrk failed");
+    exit(1);
+  }
+
+  sinfo(&info);
+    
+  if (info.freemem != n) {
+    printf("FAIL: free mem %d (bytes) instead of %d\n", n, info.freemem);
+    exit(1);
+  }
+}
+```
+
+testmem() 測 freemem 準不準
+
+1. 透過 countfree() 計算可用記憶體當基準
+2. 呼叫 sysinfo() 檢查 return 的空閒記憶體是否與原先基準一致
+3. 分配一個頁面 (sbrk(PGSIZE)) 並檢查空閒記憶體應減少一個頁面
+4. 釋放記憶體 (sbrk(-PGSIZE)) 並檢查空閒記憶體應恢復原來的值
+
+#### testproc()
+
+```c
+void testproc() {
+  struct sysinfo info;
+  uint64 nproc;
+  int status;
+  int pid;
+  
+  sinfo(&info);
+  nproc = info.nproc;
+
+  pid = fork();
+  if(pid < 0){
+    printf("sysinfotest: fork failed\n");
+    exit(1);
+  }
+  if(pid == 0){
+    sinfo(&info);
+    if(info.nproc != nproc+1) {
+      printf("sysinfotest: FAIL nproc is %d instead of %d\n", info.nproc, nproc+1);
+      exit(1);
+    }
+    exit(0);
+  }
+  wait(&status);
+  sinfo(&info);
+  if(info.nproc != nproc) {
+      printf("sysinfotest: FAIL nproc is %d instead of %d\n", info.nproc, nproc);
+      exit(1);
+  }
+}
+```
+
+testproc() 測 fork 前後 nproc 的變化
+
+1. 記當前 process 數量作為基準 (fork 動作前作為基準)
+2. fork 後子程序中 nproc 應該 +1
+3. 子程序結束後，父程序等待子程序完成 wait()
+4. 檢查程序數量是否回到原始值 (子程序掛了要恢復)
+
+---
+
+## Trace Code - sysinfo
+
+## Part 1. `user/sysinfotest.c/main()`
+
+### 假設所有 user/kernel 的 system call 參數都已定義好
+
+**定義與編譯順序：**
+
+1. 更新 Makefile，把 $U/_sysinfotest 加進 UPROGS
+2. 定義介面跟號碼 (user.h, usys.pl, syscall.h)
+3. make ⇒ 自動生成 usys.S (編譯會失敗，因為 kernel 還沒實作)
+4. 實作 kernel 的部分 (syscall.c, sysproc.c, kalloc.c, proc.c, defs.h)
+5. make ⇒ 編譯成功
+6. sysinfotest ⇒ 測試功能
+
+## Part 2. `user/usys.S/sysinfo`
+
+### 從編譯到 sysinfo ecall 指令生成
+
+**2-1. 如何從 make qemu 到生成可執行檔**
+
+```
+make qemu
+-> 編譯階段： Makefile -> usys.pl -> usys.S -> usys.o -> link 成 binary
+-> 執行階段： sysinfotest 執行
+```
+
+**2-2. Makefile step: Perl 生成組合語言**
+
+```makefile
+$U/usys.S : $U/usys.pl
+	perl $U/usys.pl > $U/usys.S
+```
+
+**2-3. usys.pl 的 entry("sysinfo") 生成 usys.S 的 sysinfo ecall**
+
+```nasm
+.global sysinfo            
+sysinfo:                   
+ li a7, SYS_sysinfo        
+ ecall                     
+ ret                       
+```
+
+p.s. ret 不負責模式切換，因為當執行到 ret 時，kernel 已經透過 sret (kernel/trampoline.S)切換回 user mode 了，因此 ret 只是一個普通的函數返回指令罷了
+
+## Part 3. `kernel/trampoline.S/uservec`
+
+### trap 處理與暫存器保存
+
+**3-1. kernel mode 處理流程**
+
+```mermaid
+graph TD
+    A[ecall 指令] --> B[trampoline.S/uservec]
+    B --> C[保存暫存器到 trapframe]
+    C --> D[trap.c/usertrap]
+    D --> E[syscall.c/syscall]
+    E --> F[sysproc.c/sys_sysinfo]
+    F --> G[argaddr 取得 user 位址]
+    G --> H[freemem 計算空閒記憶體]
+    H --> I[nproc 計算程序數量]
+    I --> J[copyout 複製到使用者空間]
+    J --> K[返回 user mode]
+
+```
+
+
+**3-2.trapframe 暫存器保存與頁面表切換**
+就是先把使用者的暫存器都存起來（特別是 a0 和 a7），然後換到 kernel 的 page table，再呼叫 usertrap
+
+```nasm
+uservec:
+    csrw sscratch, a0        # Save user a0 (struct sysinfo address) in sscratch
+    li a0, TRAPFRAME         # Load trapframe virtual address to a0
+                             # a0 currently points to trapframe struct base
+
+    sd a7, 168(a0)           # Store a7 (SYS_sysinfo 23) to trapframe->a7
+    
+    # Save the user a0 in p->trapframe->a0
+    csrr t0, sscratch        # Get original a0 from sscratch
+    sd t0, 112(a0)           # Store a0 to trapframe->a0
+    
+    # Fetch the kernel page table address, from p->trapframe->kernel_satp
+    ld t1, 0(a0)
+
+    # Wait for any previous memory operations to complete, so that
+    # they use the user page table
+    sfence.vma zero, zero
+
+    # Switch to kernel page table
+    csrw satp, t1
+
+    # Flush now-stale user entries from the TLB
+    sfence.vma zero, zero
+
+    # Jump to usertrap()
+    jr t0                    # t0 is now the address of usertrap()
+``` 
+
+## Part 4. `kernel/trap.c/usertrap()`
+
+### 辨識 trap 類型並分派處理
+
+**4-1. 檢查 trap 原因**
+
+```c
+void usertrap(void) {
+    // ...
+
+    // Check trap cause
+    if(r_scause() == 8) {  // 8 is from user mode
+        // Prepare for syscall handling
+        p->trapframe->epc += 4;  // Move to next instruction
+
+        intr_on();  // Enable interrupt
+
+        syscall();  // Dispatch to syscall handler
+    }
+    // ...
+}
+```
+
+## Part 5. `kernel/syscall.c/syscall()`
+
+### 根據 system call number 分派到對應處理函數
+
+**5-1. 取得 system call number (23) 並分派**
+
+```c
+void syscall(void) {
+    int num;
+    struct proc *p = myproc();
+
+    num = p->trapframe->a7;  // num = 23
+
+    if(num > 0 && num < NELEM(syscalls) && syscalls[num]) {
+        p->trapframe->a0 = syscalls[num]();  // Call corresponding handler
+    } else {
+        printf("%d %s: unknown sys call %d\n",
+                p->pid, p->name, num);
+        p->trapframe->a0 = -1;
+    }
+}
+```
+
+## Part 6. `kernel/sysproc.c/sys_sysinfo()`
+
+### 收集 system info 並複製回 user space
+
+**6-1. 完整實作流程**
+
+```c
+uint64
+sys_sysinfo(void)
+{
+  uint64 addr; // Store user space address value
+  struct sysinfo info; 
+  struct proc *p = myproc();
+
+  argaddr(0, &addr); // Get user space address
+  
+  // Fill required system information
+  info.freemem = freemem();
+  info.nproc = nproc(); 
+
+  // Transfer data to user space
+  if(copyout(p->pagetable, addr, (char *)&info, sizeof(info)) < 0)
+      return -1; 
+  
+  return 0; 
+}
+```
