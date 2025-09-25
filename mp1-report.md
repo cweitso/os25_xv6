@@ -739,3 +739,46 @@ sys_sysinfo(void)
   return 0; 
 }
 ```
+
+# 3. Bonus
+
+### `test_trace_trace()`: 
+測試trace重複呼叫下，對於tracemask的寫入狀況
+
+```python
+@test(5, "trace trace trace")
+def test_trace_trace():
+    r.run_qemu(shell_script([
+        'trace 2147483647 trace 2147483647 trace 32 grep hello README'
+    ]))
+    r.match('^\\d+: syscall trace -> 0')
+    r.match('^\\d+: syscall exec -> 7')
+    r.match('^\\d+: syscall trace -> 0')
+    r.match('^\\d+: syscall exec -> 5')
+    r.match('^\\d+: syscall read -> 1023')
+    r.match('^\\d+: syscall read -> 961')
+    r.match('^\\d+: syscall read -> 321')
+    r.match('^\\d+: syscall read -> 0')
+```
+
+
+
+### `test_overflow()`
+測試trace的輸入狀況，因為在user/trace.c, 對於輸入的檢查有`if(argc < 3 || (argv[1][0] < '0' || argv[1][0] > '9'))`
+還有`if (trace(atoi(argv[1])) < 0)`, 這裡輸入的argv[1]，如果是overflow的數字，就可以一路執行到kernel內的syscall
+`kernel/sysproc.c/sys_trace()`
+```c
+argint(0, &n);
+if(n < 0)return -1;
+```
+這裡如果沒有檢查<0, 就會將負值設為tracemask，對於後續的trace就會有錯(負數取bitwise and)
+
+```python
+@test(5, "trace overflow")
+def test_overflow():
+    r.run_qemu(shell_script([
+        'trace 1023 trace 1000000000000000 grep hello README'
+    ]))
+    r.match('^\\d+: syscall exec -> 5')
+    r.match('trace: trace failed')
+``` 
