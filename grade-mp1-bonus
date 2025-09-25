@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+
+import re
+from gradelib import *
+
+r = Runner(save("xv6.out"))
+
+@test(5, "trace trace trace")
+def test_trace_trace():
+    r.run_qemu(shell_script([
+        'trace 2147483647 trace 2147483647 trace 32 grep hello README'
+    ]))
+    r.match('^\\d+: syscall trace -> 0')
+    r.match('^\\d+: syscall exec -> 7')
+    r.match('^\\d+: syscall trace -> 0')
+    r.match('^\\d+: syscall exec -> 5')
+    r.match('^\\d+: syscall read -> 1023')
+    r.match('^\\d+: syscall read -> 961')
+    r.match('^\\d+: syscall read -> 321')
+    r.match('^\\d+: syscall read -> 0')
+
+@test(5, "trace overflow")
+def test_overflow():
+    r.run_qemu(shell_script([
+        'trace 1023 trace 1000000000000000 grep hello README'
+    ]))
+    r.match('^\\d+: syscall exec -> 5')
+    r.match('trace: trace failed')
+
+run_tests()
