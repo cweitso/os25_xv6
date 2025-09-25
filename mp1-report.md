@@ -288,6 +288,22 @@ static char *syscalls_name[] = {
     // ...
 };
 ```
+再來利用 ```trace 8388608 sysinfotest``` 去驗證（因為 8388608 是 2^23，所以可以跟 sysinfo 的 1<<23，再 and 完之後的值得 != 0，因此會執行，結果如下：
+
+```bash
+$ trace 8388608 sysinfotest
+sysinfotest: start
+3: syscall sysinfo -> 0
+3: syscall sysinfo -> -1
+3: syscall sysinfo -> 0
+3: syscall sysinfo -> 0
+3: syscall sysinfo -> 0
+3: syscall sysinfo -> 0
+3: syscall sysinfo -> 0
+4: syscall sysinfo -> 0
+3: syscall sysinfo -> 0
+sysinfotest: O
+```
 
 ### Hint 7: 在 kernel/kalloc.c 中加入 freemem() function
 
