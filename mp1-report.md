@@ -1,3 +1,6 @@
+# 0. HackMD 好讀版
+- https://hackmd.io/@vZqnCH5XSfuyJq7HI9L15g/S1e1pQ42xl
+
 # 1. Add a new system call: trace:
 
 ### implementation step: 
@@ -797,4 +800,4 @@ def test_overflow():
     ]))
     r.match('^\\d+: syscall exec -> 5')
     r.match('trace: trace failed')
-``` 
+```
