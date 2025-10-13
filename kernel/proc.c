@@ -35,6 +35,7 @@ struct channel channels[NCHANNEL];
 
 void update_priority(void);
 struct proc* popL2_queue(void);
+struct proc* popL1_queue(void);
 void pushintolist(struct proc *p);
 
 // Allocate a page for each process's kernel stack.
@@ -303,6 +304,8 @@ fork(void)
 
   np->priority = 149;
   np->statelogenabled = 0;
+  np->estibursttime = 0;
+  np->realbursttime = 0;
 
   // Copy user memory from parent to child.
   if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
@@ -359,6 +362,8 @@ priorfork(int priority, int statelogenabled)
 
   np->priority = priority;
   np->statelogenabled = statelogenabled;
+  np->estibursttime = 0;
+  np->realbursttime = 0;
 
   // Copy user memory from parent to child.
   if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
@@ -510,6 +515,14 @@ wait(uint64 addr)
   }
 }
 
+// L1 queue compare function
+int L1_cmp(struct proc *a, struct proc *b){
+  int a_value = a->estibursttime - a->realbursttime;
+  int b_value = b->estibursttime - b->realbursttime;
+  if(a_value == b_value)return a->pid < b->pid;
+  else return a_value < b_value;
+}
+
 // L2 queue compare function
 int L2_cmp(struct proc *a, struct proc *b){
   if(a->priority == b->priority){
@@ -530,22 +543,23 @@ scheduler(void)
   struct proc *p;
   struct cpu *c = mycpu();
 
-
+  initsortedproclist(&L1_queue, L1_cmp);
   initsortedproclist(&L2_queue, L2_cmp);
   
   c->proc = 0;
   for(;;){
     // Avoid deadlock by ensuring that devices can interrupt.
     intr_on();
-
-    if((p = popL2_queue()) == 0) {
-      // no runnable process in L2, skip to L3
-      if((p = popreadylist()) == 0) {
-        // no runnable processes, waiting...
-        continue;
+    if((p = popL1_queue()) == 0){
+      // no runnable process in L1, skip to L2
+      if((p = popL2_queue()) == 0) {
+        // no runnable process in L2, skip to L3
+        if((p = popreadylist()) == 0) {
+          // no runnable processes, waiting...
+          continue;
+        }
       }
     }
-    
     acquire(&p->lock);
     if(p->state != RUNNABLE) {
       panic("scheduler: p->state != RUNNABLE");
@@ -607,6 +621,11 @@ yield(void)
   procstatelog(p);
   pushintolist(p);
   sched();
+
+  // update real bursttime when switch to RUNNABLE
+  p->realbursttime += ticks - p->startrunningticks;
+  p->startreadyticks = ticks;
+
   release(&p->lock);
 }
 
@@ -676,11 +695,14 @@ sleep(void *chan, struct spinlock *lk)
   // Go to sleep.
   p->chan = chan;
   p->state = SLEEPING;
+  p->estibursttime = (p->estibursttime + p->realbursttime) / 2;
+  p->realbursttime = 0;
   procstatelog(p);
 
   if((pn = allocproclistnode(p)) == 0) {
     panic("sleep: allocproclistnode");
   }
+  //pushintolist(p);
   pushbackproclist(&cn->pl, pn);
   release(&cn->lock);
 
@@ -1117,7 +1139,7 @@ pushsortedproclist(struct sortedproclist *pl, struct proclistnode *pn)
   }
   pn->next = pn1;
   pn->prev = pn1->prev;
-  pn1->prev->next = pn;
+  pn->prev->next = pn;
   pn1->prev = pn;
   release(&pl->lock);
 }
@@ -1183,6 +1205,7 @@ findchannel(void *chan)
 void
 pushintolist(struct proc *p)
 {
+  printf("pushintolist:%d", p->pid);
   struct proclistnode *pn;
   if((pn = allocproclistnode(p)) == 0) {
     panic("pushintolist: allocproclistnode");
@@ -1195,7 +1218,7 @@ pushintolist(struct proc *p)
   }else if(p->priority <=99){
     pushsortedproclist(&L2_queue, pn);
   }else if(p->priority <=149){
-     panic("pushintolist: priority too large");
+    pushsortedproclist(&L1_queue, pn);
   }else panic("pushintolist: priority too large");
 }
 
@@ -1208,7 +1231,8 @@ pushreadylist(struct proc *p)
   if((pn = allocproclistnode(p)) == 0) {
     panic("pushreadylist: allocproclistnode");
   }
-  pushbackproclist(&readylist, pn);
+  pushintolist(p);
+  //pushbackproclist(&readylist, pn);
 }
 
 // scheduler managed, pop from ready list
@@ -1225,7 +1249,20 @@ popreadylist()
   return p;
 }
 
-// scheduler managed, pop from ready list
+struct proc*
+popL1_queue()
+{
+  
+  struct proc *p;
+  struct proclistnode *pn;
+  if((pn = popsortedproclist(&L1_queue)) == 0) {
+    return 0; // no runnable processes
+  }
+  p = pn->p;
+  freeproclistnode(pn);
+  return p;
+}
+
 struct proc*
 popL2_queue()
 {
@@ -1285,19 +1322,19 @@ void update_priority(void){
       // move to L1 queue
       // TODO:
       if(p->priority == 100){
-        /*
         pl->size--;
         // remove pn1 
         pn1->prev->next = pn1->next;
         pn1->next->prev = pn1->prev;
         struct proclistnode *nextptr = pn1->prev;
-        pushsortedproclist(&L2_queue, pn1);
+        pushsortedproclist(&L1_queue, pn1);
         pn1 = nextptr;// keep running in for loop
-        */
       }
     }
   }
   release(&_l2_queue->lock);
+
+  // L1 queue dont need to increase priority
 
 }
 

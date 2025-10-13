@@ -110,6 +110,8 @@ struct proc {
   // scheduler related
   int startrunningticks;       // ticks when the process started running
   int startreadyticks;         // ticks when the process entered ready queue
+  int estibursttime;           // estimate burst time
+  int realbursttime;           // real burst time T
 };
 
 // for mp2
