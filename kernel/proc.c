@@ -27,9 +27,15 @@ extern char trampoline[]; // trampoline.S
 struct spinlock wait_lock;
 
 struct proclistnode proclistnodes[NPROCLISTNODE];
-struct proclist readylist;
+struct proclist readylist; // L3 queue
+struct sortedproclist L2_queue;
+struct sortedproclist L1_queue;
 
 struct channel channels[NCHANNEL];
+
+void update_priority(void);
+struct proc* popL2_queue(void);
+void pushintolist(struct proc *p);
 
 // Allocate a page for each process's kernel stack.
 // Map it high in memory, followed by an invalid
@@ -504,6 +510,13 @@ wait(uint64 addr)
   }
 }
 
+// L2 queue compare function
+int L2_cmp(struct proc *a, struct proc *b){
+  if(a->priority == b->priority){
+    return a->pid < b->pid;
+  }else return a->priority > b->priority;
+}
+
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
 // Scheduler never returns.  It loops, doing:
@@ -516,16 +529,23 @@ scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
+
+
+  initsortedproclist(&L2_queue, L2_cmp);
   
   c->proc = 0;
   for(;;){
     // Avoid deadlock by ensuring that devices can interrupt.
     intr_on();
 
-    if((p = popreadylist()) == 0) {
-      // no runnable processes, waiting...
-      continue;
+    if((p = popL2_queue()) == 0) {
+      // no runnable process in L2, skip to L3
+      if((p = popreadylist()) == 0) {
+        // no runnable processes, waiting...
+        continue;
+      }
     }
+    
     acquire(&p->lock);
     if(p->state != RUNNABLE) {
       panic("scheduler: p->state != RUNNABLE");
@@ -544,6 +564,9 @@ scheduler(void)
     c->proc = 0;
 
     release(&p->lock);
+
+    // Update priority of aging, every 20 tick +1
+    update_priority();
   }
 }
 
@@ -582,7 +605,7 @@ yield(void)
   acquire(&p->lock);
   p->state = RUNNABLE;
   procstatelog(p);
-  pushreadylist(p);
+  pushintolist(p);
   sched();
   release(&p->lock);
 }
@@ -1028,6 +1051,7 @@ pushbackproclist(struct proclist *pl, struct proclistnode *pn)
   release(&pl->lock);
 }
 
+
 // initialize a sortedproclist.
 void
 initsortedproclist(struct sortedproclist *pl, int (*cmp)(struct proc *, struct proc *))
@@ -1155,6 +1179,27 @@ findchannel(void *chan)
   return cn;
 }
 
+// general push into L1, L2, L3 queue
+void
+pushintolist(struct proc *p)
+{
+  struct proclistnode *pn;
+  if((pn = allocproclistnode(p)) == 0) {
+    panic("pushintolist: allocproclistnode");
+  }
+  if(p->priority <=49){
+    // check if time quantum had not reach
+    if(ticks - p->startrunningticks < 20){
+      pushfrontproclist(&readylist, pn);
+    }else pushbackproclist(&readylist, pn);
+  }else if(p->priority <=99){
+    pushsortedproclist(&L2_queue, pn);
+  }else if(p->priority <=149){
+     panic("pushintolist: priority too large");
+  }else panic("pushintolist: priority too large");
+}
+
+
 // scheduler managed, push to ready list
 void
 pushreadylist(struct proc *p)
@@ -1179,3 +1224,81 @@ popreadylist()
   freeproclistnode(pn);
   return p;
 }
+
+// scheduler managed, pop from ready list
+struct proc*
+popL2_queue()
+{
+  struct proc *p;
+  struct proclistnode *pn;
+  if((pn = popsortedproclist(&L2_queue)) == 0) {
+    return 0; // no runnable processes
+  }
+  p = pn->p;
+  freeproclistnode(pn);
+  return p;
+}
+
+void update_priority(void){
+  // L3 queue
+  struct proclist *pl = &readylist;
+  acquire(&pl->lock);
+  struct proclistnode *pn1;
+  for(pn1 = pl->head->next; pn1 != pl->tail; pn1 = pn1->next){
+    struct proc *p = pn1->p;
+
+    // case where this process is just running and maybe continue
+    if(p->startreadyticks < p->startrunningticks)continue;
+
+    if((ticks - p->startreadyticks) % 20 == 0){
+      // make sure priority is in range [0:149]
+      if(p->priority <= 148)p->priority++;
+
+      // move to L2 queue
+      if(p->priority == 50){
+        pl->size--;
+        // remove pn1 
+        pn1->prev->next = pn1->next;
+        pn1->next->prev = pn1->prev;
+        struct proclistnode *prevptr = pn1->prev;
+        pushsortedproclist(&L2_queue, pn1);
+        pn1 = prevptr;// keep running in for loop
+      }
+    }
+  }
+  release(&pl->lock);
+
+  // L2 queue
+  struct sortedproclist *_l2_queue = &L2_queue;
+  acquire(&_l2_queue->lock);
+  //struct proclistnode *pn1;
+  for(pn1 = _l2_queue->head->next; pn1 != _l2_queue->tail; pn1 = pn1->next){
+    struct proc *p = pn1->p;
+
+    // case where this process is just running and maybe continue
+    if(p->startreadyticks < p->startrunningticks)continue;
+
+    if((ticks - p->startreadyticks) % 20 == 0){
+      // make sure priority is in range [0:149]
+      if(p->priority <= 148)p->priority++;
+
+      // move to L1 queue
+      // TODO:
+      if(p->priority == 100){
+        /*
+        pl->size--;
+        // remove pn1 
+        pn1->prev->next = pn1->next;
+        pn1->next->prev = pn1->prev;
+        struct proclistnode *nextptr = pn1->prev;
+        pushsortedproclist(&L2_queue, pn1);
+        pn1 = nextptr;// keep running in for loop
+        */
+      }
+    }
+  }
+  release(&_l2_queue->lock);
+
+}
+
+

@@ -109,6 +109,7 @@ struct proc {
 
   // scheduler related
   int startrunningticks;       // ticks when the process started running
+  int startreadyticks;         // ticks when the process entered ready queue
 };
 
 // for mp2
