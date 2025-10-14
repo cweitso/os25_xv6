@@ -38,6 +38,8 @@ struct proc* popL2_queue(void);
 struct proc* popL1_queue(void);
 void pushintolist(struct proc *p);
 
+int current_queue = 1; // indicate process which is running
+
 // Allocate a page for each process's kernel stack.
 // Map it high in memory, followed by an invalid
 // guard page.
@@ -557,9 +559,10 @@ scheduler(void)
         if((p = popreadylist()) == 0) {
           // no runnable processes, waiting...
           continue;
-        }
-      }
-    }
+        }else current_queue = 3;
+      }else current_queue = 2;
+    }else current_queue = 1;
+
     acquire(&p->lock);
     if(p->state != RUNNABLE) {
       panic("scheduler: p->state != RUNNABLE");
@@ -618,13 +621,17 @@ yield(void)
   struct proc *p = myproc();
   acquire(&p->lock);
   p->state = RUNNABLE;
+
+  p->realbursttime = p->realbursttime + ticks - p->startrunningticks;// the caller implicityield already check
+  p->startreadyticks = ticks;
+
   procstatelog(p);
   pushintolist(p);
   sched();
 
   // update real bursttime when switch to RUNNABLE
-  p->realbursttime += ticks - p->startrunningticks;
-  p->startreadyticks = ticks;
+  //printf("---yield pid:%d realburstime+=%d\n", p->pid, ticks - p->startrunningticks);
+  //p->realbursttime = p->realbursttime + ticks - p->startrunningticks;
 
   release(&p->lock);
 }
@@ -641,7 +648,7 @@ void
 implicityield(void)
 {
   struct proc *p = myproc();
-  if(ticks - p->startrunningticks >= 1) {
+  if(ticks - p->startrunningticks >= 1 && current_queue == 3) {
     // yield round robin scheduling
     // actually ticks - p->startrunningticks should be 1
     yield();
@@ -695,8 +702,17 @@ sleep(void *chan, struct spinlock *lk)
   // Go to sleep.
   p->chan = chan;
   p->state = SLEEPING;
+
+  // update L1 burstime
+  // update realburstime
+
+  p->realbursttime = p->realbursttime + ticks - p->startrunningticks;// the caller implicityield already check
+  p->startreadyticks = ticks;
+  printf("-----process:%d update bursttime T=%d t=%d \n", p->pid, p->realbursttime, p->estibursttime);
+  
   p->estibursttime = (p->estibursttime + p->realbursttime) / 2;
   p->realbursttime = 0;
+  
   procstatelog(p);
 
   if((pn = allocproclistnode(p)) == 0) {
@@ -1144,6 +1160,20 @@ pushsortedproclist(struct sortedproclist *pl, struct proclistnode *pn)
   release(&pl->lock);
 }
 
+// especially used in L2 queue, implement non-preemptive priority scheduling
+// notice L2 queue could be non-sorted for a second, before it's being scheduled
+void
+pushfrontsortedproclist(struct sortedproclist *pl, struct proclistnode *pn)
+{
+  acquire(&pl->lock);
+  pl->size++;
+  pn->next = pl->head->next;
+  pn->prev = pl->head;
+  pl->head->next->prev = pn;
+  pl->head->next = pn;
+  release(&pl->lock);
+}
+
 // compare a process with the first element of a sortedproclist
 int
 cmptopsortedproclist(struct sortedproclist *spl, struct proc *p)
@@ -1205,7 +1235,6 @@ findchannel(void *chan)
 void
 pushintolist(struct proc *p)
 {
-  printf("pushintolist:%d", p->pid);
   struct proclistnode *pn;
   if((pn = allocproclistnode(p)) == 0) {
     panic("pushintolist: allocproclistnode");
@@ -1216,7 +1245,8 @@ pushintolist(struct proc *p)
       pushfrontproclist(&readylist, pn);
     }else pushbackproclist(&readylist, pn);
   }else if(p->priority <=99){
-    pushsortedproclist(&L2_queue, pn);
+    pushfrontsortedproclist(&L2_queue, pn);
+    //pushsortedproclist(&L2_queue, pn);
   }else if(p->priority <=149){
     pushsortedproclist(&L1_queue, pn);
   }else panic("pushintolist: priority too large");
@@ -1255,9 +1285,18 @@ popL1_queue()
   
   struct proc *p;
   struct proclistnode *pn;
+  // debug and print entire L1
+  if(L1_queue.size >= 2){
+    for(struct proclistnode *pn1=L1_queue.head->next;pn1!=L1_queue.tail;pn1=pn1->next){
+      printf("[%d, %d]", pn1->p->pid, pn1->p->estibursttime - pn1->p->realbursttime);
+    }
+    printf("\n");
+  }
+
   if((pn = popsortedproclist(&L1_queue)) == 0) {
     return 0; // no runnable processes
   }
+
   p = pn->p;
   freeproclistnode(pn);
   return p;
