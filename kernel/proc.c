@@ -307,6 +307,7 @@ fork(void)
   np->statelogenabled = 0;
   np->estibursttime = 0;
   np->realbursttime = 0;
+  np->startreadyticks = ticks;
 
   // Copy user memory from parent to child.
   if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
@@ -366,6 +367,7 @@ priorfork(int priority, int statelogenabled)
   np->statelogenabled = statelogenabled;
   np->estibursttime = 0;
   np->realbursttime = 0;
+  np->startreadyticks = ticks;
 
   // Copy user memory from parent to child.
   if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
@@ -626,13 +628,11 @@ yield(void)
 
   //p->realbursttime = p->realbursttime + ticks - p->startrunningticks;// the caller implicityield already check
   p->realbursttime = p->realbursttime + ticks - p->lastTticks;
-
+  p->startreadyticks = ticks;
   procstatelog(p);
   pushintolist(p);
   sched();
 
-  // back to ready queue
-  p->startreadyticks = ticks;
 
   // update real bursttime when switch to RUNNABLE
   //printf("---yield pid:%d realburstime+=%d\n", p->pid, ticks - p->startrunningticks);
@@ -1387,6 +1387,9 @@ void update_priority(void){
     // case where this process is just running and maybe continue
     if(p->startreadyticks < p->startrunningticks)continue;
 
+    //default value
+    if(p->startreadyticks == 0)continue;
+
     int interval = (ticks - p->startreadyticks) / 20;
     p->priority = p->priority + interval;
     if(p->priority > 149)p->priority = 149;
@@ -1425,8 +1428,10 @@ void update_priority(void){
     struct proc *p = pn1->p;
 
     // case where this process is just running and maybe continue
-    // ??
     if(p->startreadyticks < p->startrunningticks)continue;
+
+    //default value
+    if(p->startreadyticks == 0)continue;
 
     int interval = (ticks - p->startreadyticks) / 20;
     p->priority = p->priority + interval;
