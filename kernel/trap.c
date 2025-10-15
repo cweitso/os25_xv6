@@ -167,6 +167,7 @@ clockintr()
   ticks++;
   wakeup(&ticks);
   release(&tickslock);
+  check_preempt();
 }
 
 // check if it's an external interrupt or software interrupt,

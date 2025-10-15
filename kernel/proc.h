@@ -110,6 +110,7 @@ struct proc {
   // scheduler related
   int startrunningticks;       // ticks when the process started running
   int startreadyticks;         // ticks when the process entered ready queue
+  int lastTticks;           // last ticks when T was added
   int estibursttime;           // estimate burst time ti
   int realbursttime;           // real burst time T
 };
@@ -146,3 +147,5 @@ struct channel {
   struct proclist pl;
   struct spinlock lock;
 };
+
+void check_preempt(void);

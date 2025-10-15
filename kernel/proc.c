@@ -37,8 +37,7 @@ void update_priority(void);
 struct proc* popL2_queue(void);
 struct proc* popL1_queue(void);
 void pushintolist(struct proc *p);
-
-int current_queue = 1; // indicate process which is running
+void check_preempt(void);
 
 // Allocate a page for each process's kernel stack.
 // Map it high in memory, followed by an invalid
@@ -265,7 +264,7 @@ userinit(void)
 
   p->state = RUNNABLE;
   procstatelog(p);
-  pushreadylist(p);
+  pushintolist(p);
 
   release(&p->lock);
 }
@@ -343,8 +342,9 @@ fork(void)
   procstatelog(np); // Initial state log
   np->state = RUNNABLE;
   procstatelog(np);
-  pushreadylist(np);
+  pushintolist(np);
   release(&np->lock);
+  check_preempt();
 
   return pid;
 }
@@ -401,8 +401,9 @@ priorfork(int priority, int statelogenabled)
   procstatelog(np); // Initial state log
   np->state = RUNNABLE;
   procstatelog(np);
-  pushreadylist(np);
+  pushintolist(np);
   release(&np->lock);
+  check_preempt();
 
   return pid;
 }
@@ -559,9 +560,9 @@ scheduler(void)
         if((p = popreadylist()) == 0) {
           // no runnable processes, waiting...
           continue;
-        }else current_queue = 3;
-      }else current_queue = 2;
-    }else current_queue = 1;
+        }
+      }
+    }
 
     acquire(&p->lock);
     if(p->state != RUNNABLE) {
@@ -571,6 +572,7 @@ scheduler(void)
     // to release its lock and then reacquire it
     // before jumping back to us.
     p->startrunningticks = ticks;
+    p->lastTticks = ticks;
     p->state = RUNNING;
     c->proc = p;
     procstatelog(p);
@@ -622,12 +624,15 @@ yield(void)
   acquire(&p->lock);
   p->state = RUNNABLE;
 
-  p->realbursttime = p->realbursttime + ticks - p->startrunningticks;// the caller implicityield already check
-  p->startreadyticks = ticks;
+  //p->realbursttime = p->realbursttime + ticks - p->startrunningticks;// the caller implicityield already check
+  p->realbursttime = p->realbursttime + ticks - p->lastTticks;
 
   procstatelog(p);
   pushintolist(p);
   sched();
+
+  // back to ready queue
+  p->startreadyticks = ticks;
 
   // update real bursttime when switch to RUNNABLE
   //printf("---yield pid:%d realburstime+=%d\n", p->pid, ticks - p->startrunningticks);
@@ -648,7 +653,7 @@ void
 implicityield(void)
 {
   struct proc *p = myproc();
-  if(ticks - p->startrunningticks >= 1 && current_queue == 3) {
+  if(ticks - p->startrunningticks >= 10 && p->priority<=49) {
     // yield round robin scheduling
     // actually ticks - p->startrunningticks should be 1
     yield();
@@ -706,8 +711,8 @@ sleep(void *chan, struct spinlock *lk)
   // update L1 burstime
   // update realburstime
 
-  p->realbursttime = p->realbursttime + ticks - p->startrunningticks;// the caller implicityield already check
-  p->startreadyticks = ticks;
+  p->realbursttime = p->realbursttime + ticks - p->lastTticks;// the caller implicityield already check
+  //p->startreadyticks = ticks;
   printf("-----process:%d update bursttime T=%d t=%d \n", p->pid, p->realbursttime, p->estibursttime);
   
   p->estibursttime = (p->estibursttime + p->realbursttime) / 2;
@@ -760,13 +765,16 @@ wakeup(void *chan)
       panic("wakeup: wrong channel");
     }
     p->state = RUNNABLE;
+    p->startreadyticks = ticks;
     procstatelog(p);
-    pushreadylist(p);
+    pushintolist(p);
     release(&p->lock);
   }
   // free channel since it is empty
   cn->used = 0;
   release(&cn->lock);
+  // wait for a better position
+  //check_preempt();
 }
 
 // Kill the process with the given pid.
@@ -796,8 +804,11 @@ kill(int pid)
         // remove from channel and push to readylist
         removeproclist(&cn->pl, pn);
         freeproclistnode(pn);
-        pushreadylist(p);
+        pushintolist(p);
         release(&cn->lock);
+        //release(&p->lock);
+        //check_preempt();
+        //acquire(&p->lock);
       }
       release(&p->lock);
       return 0;
@@ -913,6 +924,7 @@ proclog(struct proc* p, int tag)
 void
 procstatelog(struct proc *p)
 {
+  // need to remove after debug
   if(!p->statelogenabled) return; // process state logging of this process is disabled
   printf("procstatelog: pid=%d, ticks=%d, state=\"%s\", priority=%d\n",
           p->pid, ticks, procstate2str(p->state), p->priority);
@@ -1240,16 +1252,65 @@ pushintolist(struct proc *p)
     panic("pushintolist: allocproclistnode");
   }
   if(p->priority <=49){
-    // check if time quantum had not reach
-    if(ticks - p->startrunningticks < 20){
-      pushfrontproclist(&readylist, pn);
-    }else pushbackproclist(&readylist, pn);
+    pushbackproclist(&readylist, pn);
   }else if(p->priority <=99){
-    pushfrontsortedproclist(&L2_queue, pn);
+    pushsortedproclist(&L2_queue, pn);
     //pushsortedproclist(&L2_queue, pn);
   }else if(p->priority <=149){
     pushsortedproclist(&L1_queue, pn);
   }else panic("pushintolist: priority too large");
+}
+
+// check if highest priority process in reaady queue, can preempt current process
+// only in some preempt case like fork, priorfork, wakeup will trigger this call
+void
+check_preempt(void)
+{
+  if(!myproc()){
+    printf("NULL pointer to myproc()\n");
+    return;
+  }
+
+  struct proc *p;
+
+  // peek the highest priority process
+  if(L1_queue.size > 0){
+    p = L1_queue.head->next->p;
+  }else if(L2_queue.size > 0){
+    p = L2_queue.head->next->p;
+  }else if(readylist.size > 0){
+    p = readylist.head->next->p;
+  }else return;// no process in ready queue
+
+  // for debug
+  if(mycpu()->noff != 0)return;
+
+  // if myproc is L1
+  if(myproc()->priority >= 100){
+    if(p->priority>=100){
+      // update myproc T, then compare
+      myproc()->realbursttime = myproc()->realbursttime + ticks - myproc()->lastTticks;
+      myproc()->lastTticks = ticks;
+      if(L1_cmp(p, myproc())){
+        printf("pid:%d/%d preempt(1) myproc:%d/%d ticks=%d\n", p->pid, p->priority,myproc()->pid, myproc()->priority,ticks);
+        yield();
+      }
+    }
+
+  // if myproc is L2
+  }else if(myproc()->priority >= 50 && myproc()->priority <= 99){
+    if(p->priority>=100){
+      printf("pid:%d/%d preempt(2) myproc:%d/%d ticks=%d\n", p->pid, p->priority,myproc()->pid, myproc()->priority,ticks);
+      yield();
+    }
+  // if myproc is L3
+  }else if(myproc()->priority <= 49){
+    // L1, L2 can preempt
+    if(p->priority>=50){
+      printf("pid:%d/%d preempt(3) myproc:%d/%d ticks=%d mycpu:%d\n", p->pid, p->priority,myproc()->pid, myproc()->priority,ticks,cpuid());
+      yield();
+    }
+  }
 }
 
 
@@ -1326,21 +1387,33 @@ void update_priority(void){
     // case where this process is just running and maybe continue
     if(p->startreadyticks < p->startrunningticks)continue;
 
-    if((ticks - p->startreadyticks) % 20 == 0){
-      // make sure priority is in range [0:149]
-      if(p->priority <= 148)p->priority++;
+    int interval = (ticks - p->startreadyticks) / 20;
+    p->priority = p->priority + interval;
+    if(p->priority > 149)p->priority = 149;
+    p->startreadyticks = p->startreadyticks + interval * 20;
+
+    // move to L1 queue
+    if(p->priority >= 100){
+      pl->size--;
+      // remove pn1 
+      pn1->prev->next = pn1->next;
+      pn1->next->prev = pn1->prev;
+      struct proclistnode *nextptr = pn1->prev;
+      pushsortedproclist(&L1_queue, pn1);
+      pn1 = nextptr;// keep running in for loop
 
       // move to L2 queue
-      if(p->priority == 50){
-        pl->size--;
-        // remove pn1 
-        pn1->prev->next = pn1->next;
-        pn1->next->prev = pn1->prev;
-        struct proclistnode *prevptr = pn1->prev;
-        pushsortedproclist(&L2_queue, pn1);
-        pn1 = prevptr;// keep running in for loop
-      }
+    }else if(p->priority >= 50){
+      pl->size--;
+      // remove pn1 
+      pn1->prev->next = pn1->next;
+      pn1->next->prev = pn1->prev;
+      struct proclistnode *prevptr = pn1->prev;
+      pushsortedproclist(&L2_queue, pn1);
+      pn1 = prevptr;// keep running in for loop
     }
+    
+    
   }
   release(&pl->lock);
 
@@ -1352,23 +1425,24 @@ void update_priority(void){
     struct proc *p = pn1->p;
 
     // case where this process is just running and maybe continue
+    // ??
     if(p->startreadyticks < p->startrunningticks)continue;
 
-    if((ticks - p->startreadyticks) % 20 == 0){
-      // make sure priority is in range [0:149]
-      if(p->priority <= 148)p->priority++;
+    int interval = (ticks - p->startreadyticks) / 20;
+    p->priority = p->priority + interval;
+    printf("pid:%d add priority:%d (%d, %d) \n", p->pid, interval, ticks, p->startreadyticks);
+    if(p->priority > 149)p->priority = 149;
+    p->startreadyticks = p->startreadyticks + interval * 20;
 
-      // move to L1 queue
-      // TODO:
-      if(p->priority == 100){
-        pl->size--;
-        // remove pn1 
-        pn1->prev->next = pn1->next;
-        pn1->next->prev = pn1->prev;
-        struct proclistnode *nextptr = pn1->prev;
-        pushsortedproclist(&L1_queue, pn1);
-        pn1 = nextptr;// keep running in for loop
-      }
+    // move to L1 queue
+    if(p->priority >= 100){
+      _l2_queue->size--;
+      // remove pn1 
+      pn1->prev->next = pn1->next;
+      pn1->next->prev = pn1->prev;
+      struct proclistnode *nextptr = pn1->prev;
+      pushsortedproclist(&L1_queue, pn1);
+      pn1 = nextptr;// keep running in for loop
     }
   }
   release(&_l2_queue->lock);
