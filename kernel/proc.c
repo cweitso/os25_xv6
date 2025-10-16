@@ -27,7 +27,7 @@ extern char trampoline[]; // trampoline.S
 struct spinlock wait_lock;
 
 struct proclistnode proclistnodes[NPROCLISTNODE];
-struct proclist readylist; // L3 queue
+struct proclist L3_queue; // L3 queue
 struct sortedproclist L2_queue;
 struct sortedproclist L1_queue;
 
@@ -941,7 +941,7 @@ proclistinit(void)
     initlock(&proclistnodes[i].lock, "proclistnode");
   }
   // initialize readylist.
-  initproclist(&readylist);
+  initproclist(&L3_queue);
   // initialize channels.
   for(i = 0; i < NCHANNEL; i++){
     channels[i].used = 0;
@@ -1252,7 +1252,7 @@ pushintolist(struct proc *p)
     panic("pushintolist: allocproclistnode");
   }
   if(p->priority <=49){
-    pushbackproclist(&readylist, pn);
+    pushbackproclist(&L3_queue, pn);
   }else if(p->priority <=99){
     pushsortedproclist(&L2_queue, pn);
     //pushsortedproclist(&L2_queue, pn);
@@ -1278,8 +1278,8 @@ check_preempt(void)
     p = L1_queue.head->next->p;
   }else if(L2_queue.size > 0){
     p = L2_queue.head->next->p;
-  }else if(readylist.size > 0){
-    p = readylist.head->next->p;
+  }else if(L3_queue.size > 0){
+    p = L3_queue.head->next->p;
   }else return;// no process in ready queue
 
   // for debug
@@ -1332,7 +1332,7 @@ popreadylist()
 {
   struct proc *p;
   struct proclistnode *pn;
-  if((pn = popfrontproclist(&readylist)) == 0) {
+  if((pn = popfrontproclist(&L3_queue)) == 0) {
     return 0; // no runnable processes
   }
   p = pn->p;
@@ -1378,7 +1378,7 @@ popL2_queue()
 
 void update_priority(void){
   // L3 queue
-  struct proclist *pl = &readylist;
+  struct proclist *pl = &L3_queue;
   acquire(&pl->lock);
   struct proclistnode *pn1;
   for(pn1 = pl->head->next; pn1 != pl->tail; pn1 = pn1->next){
