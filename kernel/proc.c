@@ -1160,20 +1160,6 @@ pushsortedproclist(struct sortedproclist *pl, struct proclistnode *pn)
   release(&pl->lock);
 }
 
-// especially used in L2 queue, implement non-preemptive priority scheduling
-// notice L2 queue could be non-sorted for a second, before it's being scheduled
-void
-pushfrontsortedproclist(struct sortedproclist *pl, struct proclistnode *pn)
-{
-  acquire(&pl->lock);
-  pl->size++;
-  pn->next = pl->head->next;
-  pn->prev = pl->head;
-  pl->head->next->prev = pn;
-  pl->head->next = pn;
-  release(&pl->lock);
-}
-
 // compare a process with the first element of a sortedproclist
 int
 cmptopsortedproclist(struct sortedproclist *spl, struct proc *p)
