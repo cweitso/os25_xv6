@@ -109,8 +109,10 @@ struct proc {
 
   // scheduler related
   int startrunningticks;       // ticks when the process started running
-  int startreadyticks;         // ticks when the process entered ready queue
-  int lastTticks;           // last ticks when T was added
+  int startreadyticks;         // ticks when the process entered ready queue, this value will be updated if aging increase priority
+  int accreadyticks;           // accumuate wait ticks in ready queue, used for aging
+  int spentreadyticks;         // wait ticks that was used in aging
+  int lastTticks;              // last ticks when T was added
   int estibursttime;           // estimate burst time ti
   int realbursttime;           // real burst time T
 };

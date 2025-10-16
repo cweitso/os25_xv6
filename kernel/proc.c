@@ -307,7 +307,9 @@ fork(void)
   np->statelogenabled = 0;
   np->estibursttime = 0;
   np->realbursttime = 0;
-  np->startreadyticks = ticks;
+  np->accreadyticks = 0;
+  np->spentreadyticks = 0;
+  //np->startreadyticks = ticks;
 
   // Copy user memory from parent to child.
   if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
@@ -367,7 +369,9 @@ priorfork(int priority, int statelogenabled)
   np->statelogenabled = statelogenabled;
   np->estibursttime = 0;
   np->realbursttime = 0;
-  np->startreadyticks = ticks;
+  np->accreadyticks = 0;
+  np->spentreadyticks = 0;
+  //np->startreadyticks = ticks;
 
   // Copy user memory from parent to child.
   if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
@@ -627,7 +631,7 @@ yield(void)
   p->state = RUNNABLE;
 
   p->realbursttime = p->realbursttime + ticks - p->lastTticks;
-  p->startreadyticks = ticks;
+  //p->startreadyticks = ticks;
   procstatelog(p);
   pushintolist(p);
   sched();
@@ -758,7 +762,7 @@ wakeup(void *chan)
       panic("wakeup: wrong channel");
     }
     p->state = RUNNABLE;
-    p->startreadyticks = ticks;
+    //p->startreadyticks = ticks;
     procstatelog(p);
     pushintolist(p);
     release(&p->lock);
@@ -782,7 +786,9 @@ kill(int pid)
     acquire(&p->lock);
     if(p->pid == pid){
       p->killed = 1;
+      int wakeup = 0;
       if(p->state == SLEEPING){
+        wakeup = 1;
         // Wake process from sleep().
         if((cn = findchannel(p->chan)) == 0) {
           panic("kill findchannel");
@@ -799,6 +805,7 @@ kill(int pid)
         release(&cn->lock);
       }
       release(&p->lock);
+      if(wakeup)check_preempt();
       return 0;
     }
     release(&p->lock);
@@ -1225,6 +1232,10 @@ pushintolist(struct proc *p)
   if((pn = allocproclistnode(p)) == 0) {
     panic("pushintolist: allocproclistnode");
   }
+
+  // update readyticks when added in ready queue
+  p->startreadyticks = ticks;
+
   if(p->priority <=49){
     pushbackproclist(&L3_queue, pn);
   }else if(p->priority <=99){
@@ -1365,10 +1376,20 @@ void update_priority(void){
     //default value
     if(p->startreadyticks == 0)continue;
 
+    p->accreadyticks = p->accreadyticks + (ticks - p->startreadyticks);
+    int interval = (p->accreadyticks - p->spentreadyticks) / 20;
+    p->spentreadyticks = p->spentreadyticks + interval * 20;
+    p->startreadyticks = p->startreadyticks + interval * 20;
+    p->priority = p->priority + interval;
+    printf("pid:%d add priority:%d (%d, %d) \n", p->pid, interval, ticks, p->startreadyticks);
+    if(p->priority > 149)p->priority = 149;
+
+    /*
     int interval = (ticks - p->startreadyticks) / 20;
     p->priority = p->priority + interval;
     if(p->priority > 149)p->priority = 149;
     p->startreadyticks = p->startreadyticks + interval * 20;
+    */
 
     // move to L1 queue
     if(p->priority >= 100){
@@ -1408,12 +1429,21 @@ void update_priority(void){
     //default value
     if(p->startreadyticks == 0)continue;
 
+    p->accreadyticks = p->accreadyticks + (ticks - p->startreadyticks);
+    int interval = (p->accreadyticks - p->spentreadyticks) / 20;
+    p->spentreadyticks = p->spentreadyticks + interval * 20;
+    p->startreadyticks = p->startreadyticks + interval * 20;
+    p->priority = p->priority + interval;
+    printf("pid:%d add priority:%d (%d, %d) \n", p->pid, interval, ticks, p->startreadyticks);
+    if(p->priority > 149)p->priority = 149;
+    
+    /*
     int interval = (ticks - p->startreadyticks) / 20;
     p->priority = p->priority + interval;
     printf("pid:%d add priority:%d (%d, %d) \n", p->pid, interval, ticks, p->startreadyticks);
     if(p->priority > 149)p->priority = 149;
     p->startreadyticks = p->startreadyticks + interval * 20;
-
+    */
     // move to L1 queue
     if(p->priority >= 100){
       _l2_queue->size--;
