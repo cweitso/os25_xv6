@@ -626,17 +626,11 @@ yield(void)
   acquire(&p->lock);
   p->state = RUNNABLE;
 
-  //p->realbursttime = p->realbursttime + ticks - p->startrunningticks;// the caller implicityield already check
   p->realbursttime = p->realbursttime + ticks - p->lastTticks;
   p->startreadyticks = ticks;
   procstatelog(p);
   pushintolist(p);
   sched();
-
-
-  // update real bursttime when switch to RUNNABLE
-  //printf("---yield pid:%d realburstime+=%d\n", p->pid, ticks - p->startrunningticks);
-  //p->realbursttime = p->realbursttime + ticks - p->startrunningticks;
 
   release(&p->lock);
 }
@@ -655,7 +649,7 @@ implicityield(void)
   struct proc *p = myproc();
   if(ticks - p->startrunningticks >= 10 && p->priority<=49) {
     // yield round robin scheduling
-    // actually ticks - p->startrunningticks should be 1
+    // for every 10 seconds yield L3 process
     yield();
   }
 }
@@ -713,7 +707,7 @@ sleep(void *chan, struct spinlock *lk)
 
   p->realbursttime = p->realbursttime + ticks - p->lastTticks;// the caller implicityield already check
   //p->startreadyticks = ticks;
-  printf("-----process:%d update bursttime T=%d t=%d \n", p->pid, p->realbursttime, p->estibursttime);
+  printf("-----process:%d update bursttime T=(%d->0) t=(%d->%d) \n", p->pid, p->realbursttime, p->estibursttime, (p->estibursttime + p->realbursttime) / 2);
   
   p->estibursttime = (p->estibursttime + p->realbursttime) / 2;
   p->realbursttime = 0;
@@ -723,7 +717,6 @@ sleep(void *chan, struct spinlock *lk)
   if((pn = allocproclistnode(p)) == 0) {
     panic("sleep: allocproclistnode");
   }
-  //pushintolist(p);
   pushbackproclist(&cn->pl, pn);
   release(&cn->lock);
 
@@ -773,8 +766,6 @@ wakeup(void *chan)
   // free channel since it is empty
   cn->used = 0;
   release(&cn->lock);
-  // wait for a better position
-  //check_preempt();
 }
 
 // Kill the process with the given pid.
@@ -806,9 +797,6 @@ kill(int pid)
         freeproclistnode(pn);
         pushintolist(p);
         release(&cn->lock);
-        //release(&p->lock);
-        //check_preempt();
-        //acquire(&p->lock);
       }
       release(&p->lock);
       return 0;
@@ -1315,6 +1303,7 @@ check_preempt(void)
 
 
 // scheduler managed, push to ready list
+// currently not used anymore
 void
 pushreadylist(struct proc *p)
 {
