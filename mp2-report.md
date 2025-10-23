@@ -758,7 +758,6 @@ enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 **SLEEPING → Waiting**
 - 意義：process 在等待某個事件發生（I/O 完成、timer、其他 process 的動作等）
 - 對應課程中介紹過的 "Waiting" 狀態
-- Process 在某個 channel 的 waiting queue 中
 
 **ZOMBIE → Terminated**
 - 意義：process 已經執行完畢，但還沒被 parent 回收
