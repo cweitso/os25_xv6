@@ -426,8 +426,6 @@ p.s. 這時候 CPU 是在 supervisor mode，但還在使用 user page table，�
 ```assembly
 csrw sscratch, a0
 ```
-
-
 **ln36: 載入 trapframe 位址**
 ```assembly
 li a0, TRAPFRAME
