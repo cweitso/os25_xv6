@@ -767,4 +767,907 @@ enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 
 ## Process State Transitions
 
-(To be continued)
+### 1-1. New → Ready: `userinit` → `allocproc` → `pushintolist`
+
+#### kernel/proc.c/userinit()
+
+Userinit 在系統啟動時被 main() 呼叫，創建第一個 user process。
+
+**ln250: 分配 process**
+```c
+p = allocproc();
+```
+呼叫 allocproc() 取得一個新的 process 結構。這時候 p->state = USED (aka New)。
+
+**ln251: 設為 initproc**
+```c
+initproc = p;
+```
+將新創建的 process 設為系統的 init process。
+
+**ln255-256: 載入 initcode**
+```c
+uvmfirst(p->pagetable, initcode, sizeof(initcode));
+p->sz = PGSIZE;
+```
+`uvmfirst()` 分配一個 physical page，把 initcode 的內容複製進去，然後在 process 的 page table 中建立 mapping（virtual address 0 → 這個 physical page）。
+
+`p->sz` 是 process 的 memory size，設為 PGSIZE (4096 bytes)。
+
+**ln259-260: 設定 trapframe**
+```c
+p->trapframe->epc = 0;
+p->trapframe->sp = PGSIZE;
+```
+Trapframe 存的是 user register。`epc` 是 user 的 PC，設為 0 代表從 address 0 開始執行（也就是 initcode 的第一條指令）。
+
+`sp` (stack pointer) 設為 PGSIZE，代表 user stack 從 page 的最高位址往下長。
+
+
+**ln265-267: 轉換到 Ready 狀態**
+```c
+p->state = RUNNABLE;
+procstatelog(p);
+pushintolist(p);
+```
+把 state 改成 RUNNABLE，然後呼叫 `pushintolist()` 把 process 加到 ready queue。這裡完成了 New → Ready 的轉換。
+
+---
+
+#### kernel/proc.c/allocproc()
+
+Allocproc 的核心工作是：在 proc table 中找一個 UNUSED 的 entry，分配資源，初始化成 USED 狀態。
+
+**ln127-135: 在 proc table 尋找 UNUSED entry**
+```c
+for(p = proc; p < &proc[NPROC]; p++) {
+  acquire(&p->lock);
+  if(p->state == UNUSED) {
+    goto found;
+  } else {
+    release(&p->lock);
+  }
+}
+return 0;
+```
+`proc` 是一個 global array，包含 NPROC (64) 個 proc 結構。Loop 找第一個 state == UNUSED 的，找到後持有它的 lock 並跳到 found。
+
+p.s. 需要持有 lock 是因為可能有多個 CPU 同時在跑 allocproc，要確保同一個 proc entry 不會被分配給兩個 process。
+
+**ln138-139: 分配 pid 和設為 USED**
+```c
+p->pid = allocpid();
+p->state = USED;
+```
+`allocpid()` 從 global counter `nextpid` 分配一個唯一的 pid，然後加 1。
+
+設為 USED 代表這個 process 正在初始化 (還無法執行)。
+
+**ln142-146: 分配 trapframe**
+```c
+if((p->trapframe = (struct trapframe *)kalloc()) == 0){
+  freeproc(p);
+  release(&p->lock);
+  return 0;
+}
+```
+`kalloc()` 分配一個 physical page 給 trapframe。如果分配失敗（memory 不夠），呼叫 `freeproc()` 清理，然後返回 0 (失敗)。
+
+**ln149-154: 建立 page table**
+```c
+p->pagetable = proc_pagetable(p);
+if(p->pagetable == 0){
+  freeproc(p);
+  release(&p->lock);
+  return 0;
+}
+```
+`proc_pagetable()` 建立一個空的 user page table，並 map trampoline 和 trapframe 這兩個特殊的 page。如果失敗就清理並返回。
+
+**ln158-160: 設定 context**
+```c
+memset(&p->context, 0, sizeof(p->context));
+p->context.ra = (uint64)forkret;
+p->context.sp = p->kstack + PGSIZE;
+```
+Context 存的是 kernel 的 register，用於 context switch。這裡設定：
+- `ra` = forkret 的位址
+- `sp` = kernel stack 的頂端
+
+p.s. 為什麼 ra 要設為 forkret？因為當 scheduler 第一次 schedule 這個 process 時，會執行 `swtch(&c->context, &p->context)`，這會載入 p->context 的 register，然後 `ret` 到 ra，也就是跳到 forkret。Forkret 是新 process 的第一個 kernel function，它會釋放 lock 然後跳到 usertrapret，最後返回 user space。
+
+---
+
+#### kernel/proc.c/pushintolist() 
+
+Pushintolist 是根據 process 的 priority 決定要加到哪個 ready queue。
+
+**ln1231-1234: 分配 proclistnode**
+```c
+struct proclistnode *pn;
+if((pn = allocproclistnode(p)) == 0) {
+  panic("pushintolist: allocproclistnode");
+}
+```
+Ready queue 是用 linked list 實作的，每個 node 是一個 proclistnode，裡面有指向 process 的 pointer、prev 和 next pointer。
+
+`allocproclistnode()` 從一個 global array 中找一個 unused 的 node，設定它的 `p` pointer，然後返回。
+
+**ln1237: 記錄進入 ready queue 的時間**
+```c
+p->startreadyticks = ticks;
+```
+這個 time stamp 用於 aging 機制。系統會定期檢查 process 在 ready queue 等了多久，等太久就增加 priority，避免 starvation。
+
+**ln1239-1246: 根據 priority 加入對應的 queue**
+```c
+if(p->priority <=49){
+  pushbackproclist(&L3_queue, pn);
+}else if(p->priority <=99){
+  pushsortedproclist(&L2_queue, pn);
+}else if(p->priority <=149){
+  pushsortedproclist(&L1_queue, pn);
+}else panic("pushintolist: priority too large");
+```
+- **L3 (priority 0-49)**: RR 排班，FIFO queue，用 `pushbackproclist` 加到尾端
+- **L2 (priority 50-99)**: Non-preemptive priority scheduling，sorted list，用 `pushsortedproclist` 依 priority 排序插入
+- **L1 (priority 100-149)**: Preemptive SJF，sorted list，用 `pushsortedproclist` 依剩餘時間排序插入
+
+
+---
+
+### 1-2. New → Ready: `fork` → `allocproc` → `pushintolist`
+
+#### kernel/proc.c/fork()
+
+Fork 是 parent process 創建 child process 的 system call。Child 會繼承 parent 的 memory、open files、cwd 等，但有自己的 pid。
+
+**ln302-304: 分配 process**
+```c
+if((np = allocproc()) == 0){
+  return -1;
+}
+```
+呼叫 allocproc() 取得新 process。如果失敗（沒有可用的 proc entry 或 memory 不夠）就返回 -1。
+
+**ln306-312: 初始化 scheduling 相關變數**
+```c
+np->priority = 149;
+np->statelogenabled = 0;
+np->estibursttime = 0;
+np->realbursttime = 0;
+np->accreadyticks = 0;
+np->spentreadyticks = 0;
+```
+這些變數用於 scheduling：
+- `priority`: 初始設為 149 (L1 最高優先權)
+- `estibursttime`: 估計的 CPU burst time，用於 L1 的 SJF
+- `realbursttime`: 當前 burst 已執行的時間
+- `accreadyticks`: 累積的等待時間（用於 aging）
+- `spentreadyticks`: 已經「用掉」的等待時間（轉換成 priority 增加的部分）
+
+**ln315-320: 複製 parent 的 memory**
+```c
+if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
+  freeproc(np);
+  release(&np->lock);
+  return -1;
+}
+np->sz = p->sz;
+```
+`uvmcopy()` 把 parent 的所有 user pages 複製到 child 的 page table。
+
+**ln323: 複製 trapframe**
+```c
+*(np->trapframe) = *(p->trapframe);
+```
+把 parent 的所有 user register 複製到 child。這樣 child 返回 user space 時，會從跟 parent 相同的地方繼續執行，看到相同的 register 值。
+
+**ln326: 設定 fork 的返回值**
+```c
+np->trapframe->a0 = 0;
+```
+p.s. a0 register 是 function 的返回值：Parent 的 fork 會返回 child 的 pid，而 child 的 fork 返回 0。透過檢查 fork 的返回值，process 就知道自己是 parent 還是 child。
+
+**ln329-332: 複製 open files**
+```c
+for(i = 0; i < NOFILE; i++)
+  if(p->ofile[i])
+    np->ofile[i] = filedup(p->ofile[i]);
+np->cwd = idup(p->cwd);
+```
+複製所有 open file descriptors 和 current directory。
+
+**ln334: 複製 process name**
+```c
+safestrcpy(np->name, p->name, sizeof(p->name));
+```
+
+**ln336: 記錄 pid**
+```c
+pid = np->pid;
+```
+
+**ln338-342: 設定 parent pointer**
+```c
+release(&np->lock);
+acquire(&wait_lock);
+np->parent = p;
+release(&wait_lock);
+```
+設定 child 的 parent pointer。需要 wait_lock 因為這個 pointer 會被 wait() 和 exit() 存取。
+
+**ln344-349: 轉換到 Ready 狀態**
+```c
+acquire(&np->lock);
+procstatelog(np);
+np->state = RUNNABLE;
+procstatelog(np);
+pushintolist(np);
+release(&np->lock);
+```
+設為 RUNNABLE 並加入 ready queue，完成 New → Ready 轉換。記錄 state change 兩次：一次是 initial state，一次是 RUNNABLE。
+
+**ln350: 檢查是否要搶占 (preemption 實作)**
+```c
+check_preempt();
+```
+檢查新創建的 process 是否應該立即搶占當前執行的 process。
+
+---
+### 1-3. New → Ready: `priorfork` → `allocproc` → `pushintolist`
+
+#### kernel/proc.c/priorfork()
+
+Priorfork 是 fork 的變體，允許指定 priority 和是否啟用 state logging。
+
+**ln364-366: 分配 process**
+```c
+if((np = allocproc()) == 0){
+  return -1;
+}
+```
+
+**ln368-373: 初始化 scheduling 相關變數**
+```c
+np->priority = priority;
+np->statelogenabled = statelogenabled;
+np->estibursttime = 0;
+np->realbursttime = 0;
+np->accreadyticks = 0;
+np->spentreadyticks = 0;
+```
+與 fork 不同的是，這裡 priority 和 statelogenabled 是由參數指定的，不是固定值。但後續其他步驟與 fork 相同。
+
+---
+
+### 2. Running → Ready: `kerneltrap`, `usertrap` → `implicityield` → `yield` → `pushintolist` → `sched` → `swtch`
+
+Timer interrupt 發生後，經過 usertrap/kerneltrap → devintr → clockintr，然後在 usertrap/kerneltrap 中透過 implicityield 檢查是否要 yield。
+
+#### kernel/trap.c/usertrap() & kerneltrap()
+
+當 timer interrupt 發生時，會經過以下路徑：
+- **User space**: `timervec` → `uservec` → `usertrap()` → `devintr()` → `clockintr()`
+- **Kernel space**: `timervec` → `kernelvec` → `kerneltrap()` → `devintr()` → `clockintr()`
+
+這些函數的詳細實作已在 Timer Interrupt 機制說明過，這裡只關注與狀態轉換相關的部分：
+
+**關鍵點**：
+- `devintr()` 返回 2 代表 timer interrupt
+- 在 `usertrap()` (ln81) 和 `kerneltrap()` (ln155) 中會檢查：如果是 timer interrupt 就呼叫 `implicityield()`
+- `clockintr()` (ln164-171) 會：
+  1. 增加 ticks counter
+  2. 喚醒在 &ticks 上睡眠的 process
+  3. 呼叫 `check_preempt()` 檢查是否要立即搶占
+
+---
+
+#### kernel/proc.c/implicityield()
+
+(詳細實作已在 Timer Interrupt 機制說明過了)
+
+**重點概念**：
+```c
+struct proc *p = myproc();
+if(ticks - p->startrunningticks >= 10 && p->priority<=49) {
+  yield();
+}
+```
+L3 process (priority <= 49) 每執行 10 ticks 就 yield，實現 Round-Robin scheduling。L1 和 L2 不受 time slice 限制，由搶占機制控制。
+
+---
+
+#### kernel/proc.c/yield()
+
+Yield 是 process 主動讓出 CPU 的 function，也可以被 implicityield 呼叫。
+
+**ln629-630: 獲取 lock**
+```c
+struct proc *p = myproc();
+acquire(&p->lock);
+```
+需要持有 lock 才能修改 p->state。
+
+**ln631: 轉換到 Ready 狀態**
+```c
+p->state = RUNNABLE;
+```
+
+**ln633: 更新 realbursttime**
+```c
+p->realbursttime = p->realbursttime + ticks - p->lastTticks;
+```
+計算這次 burst 執行的時間，累加到 realbursttime。這用於 L1 的 SJF scheduling。
+
+**ln635-636: 加入 ready queue**
+```c
+procstatelog(p);
+pushintolist(p);
+```
+記錄 state change，然後加回 ready queue。
+
+**ln637: Context switch**
+```c
+sched();
+```
+呼叫 sched() 切換到 scheduler。
+
+**ln639: 釋放 lock**
+```c
+release(&p->lock);
+```
+注意 lock 的釋放是在 sched() 返回之後，也就是下次這個 process 被 schedule 回來之後。
+
+---
+
+#### kernel/proc.c/sched()
+
+Sched 是 process 切換到 scheduler 的 function。它做一些檢查，然後呼叫 swtch。
+
+**ln611-618: 檢查條件**
+```c
+if(!holding(&p->lock))
+  panic("sched p->lock");
+if(mycpu()->noff != 1)
+  panic("sched locks");
+if(p->state == RUNNING)
+  panic("sched running");
+if(intr_get())
+  panic("sched interruptible");
+```
+這些檢查確保 sched 在正確的狀態下被呼叫：
+- 必須持有 p->lock（保護 p->state）
+- 不能持有其他 lock（`mycpu()->noff` 應是 1）
+- p->state 不能是 RUNNING（應該已經改成 RUNNABLE/SLEEPING/ZOMBIE）
+- Interrupt 應該是關閉的（因為持有 lock）
+
+**ln620-622: Context switch**
+```c
+intena = mycpu()->intena;
+swtch(&p->context, &mycpu()->context);
+mycpu()->intena = intena;
+```
+保存 intena（最外層 lock 之前的 interrupt enable 狀態），呼叫 swtch 切換到 scheduler，返回後恢復 intena。
+
+---
+
+#### kernel/switch.S/swtch
+
+Swtch 是用 assembly 寫的，因為需要直接操作 register。
+
+```assembly
+swtch:
+    # Save old context
+    sd ra, 0(a0)
+    sd sp, 8(a0)
+    sd s0, 16(a0)
+    # ... 
+    
+    # Load new context
+    ld ra, 0(a1)
+    ld sp, 8(a1)
+    ld s0, 16(a1)
+    # ... 
+    
+    ret
+```
+
+**ln10-23: 保存 old context**
+RISC-V calling convention 規定，callee-saved registers (s0-s11, ra, sp) 由 called function 保存。我們把這些 register 存到 a0 指向的 context (也就是 p->context)。
+
+Caller-saved registers (t0-t6, a0-a7) 已經由 calling function (sched) 保存在 stack 上了。C compiler 會自動產生 code 在 function call 前後保存/恢復 caller-saved registers。
+
+**ln25-38: 載入 new context**
+從 a1 指向的 context (mycpu()->context) 載入 scheduler 的 register。
+
+**ln40: 返回**
+```assembly
+ret
+```
+`ret` 指令等同於 `jr ra`，跳到 ra register 的位址。現在 ra 是 scheduler 的 ra，所以會跳到 scheduler 上次呼叫 swtch 的地方。
+
+因此總結來說，swtch 是對稱的。Process 呼叫 `swtch(&p->context, &c->context)` 會保存自己的 context 並跳到 scheduler。等下次 scheduler 呼叫 `swtch(&c->context, &p->context)` 就會保存 scheduler 的 context 並跳回 process，從剛才的 swtch 返回。
+
+---
+
+### 3. Running → Waiting: `sys_sleep` → `sleep` → `sched`
+
+這個轉換是 process 主動進入等待狀態，等 sleep 發生。
+
+#### kernel/sysproc.c/sys_sleep()
+
+```c
+uint64
+sys_sleep(void)
+{
+  int n;
+  uint ticks0;
+
+  argint(0, &n);
+  if(n < 0)
+    n = 0;
+  acquire(&tickslock);
+  ticks0 = ticks;
+  while(ticks - ticks0 < n){
+    if(killed(myproc())){
+      release(&tickslock);
+      return -1;
+    }
+    sleep(&ticks, &tickslock);
+  }
+  release(&tickslock);
+  return 0;
+}
+```
+
+**ln77-82: 獲取參數**
+```c
+int n;
+uint ticks0;
+argint(0, &n);
+if(n < 0)
+  n = 0;
+```
+讀取 sleep 的時間（以 ticks 為單位）。
+
+**ln83-84: 記錄起始時間**
+```c
+acquire(&tickslock);
+ticks0 = ticks;
+```
+持有 tickslock 並記錄當前 ticks。
+
+**ln85-91: 等待 loop**
+```c
+while(ticks - ticks0 < n){
+  if(killed(myproc())){
+    release(&tickslock);
+    return -1;
+  }
+  sleep(&ticks, &tickslock);
+}
+```
+如果還沒到時間，就呼叫 sleep。Sleep 會釋放 tickslock，讓 process 進入 SLEEPING 狀態，等待被 wakeup。當 clockintr 呼叫 `wakeup(&ticks)` 時，這個 process 會被喚醒。
+
+**ln92-93: 釋放 lock 並返回**
+```c
+release(&tickslock);
+return 0;
+```
+
+---
+
+#### kernel/proc.c/sleep() 
+
+Sleep 讓 process 進入 SLEEPING 狀態，加入 waiting queue，然後呼叫 sched() 切換到 scheduler。
+
+**ln699-703: 獲取 lock 和 channel**
+```c
+acquire(&p->lock);
+if((cn = findchannel(chan)) == 0 && (cn = allocchannel(chan)) == 0) {
+  panic("sleep: allocchannel");
+}
+release(lk);
+```
+這個順序非常關鍵！先拿 p->lock，再放 lk (tickslock)。
+
+為什麼這樣？考慮如果順序相反：
+1. 放 lk (tickslock)
+2. 另一個 CPU 執行 clockintr，ticks++，呼叫 wakeup(&ticks)
+3. 但這時候 p->state 還不是 SLEEPING，所以 wakeup 沒有效果
+4. 拿 p->lock，設 p->state = SLEEPING
+5. Lost wakeup！Process 永遠睡著
+
+正確的順序確保：在放掉 lk 之後、設定 SLEEPING 之前，如果有 wakeup 發生，它會被 p->lock 擋住，等我們設好 SLEEPING 之後才能執行，就不會錯過。
+
+**ln706-707: 設定 chan 和轉換到 SLEEPING**
+```c
+p->chan = chan;
+p->state = SLEEPING;
+```
+
+**ln712: 更新 burst time**
+```c
+p->realbursttime = p->realbursttime + ticks - p->lastTticks;
+```
+累加這次 burst 的執行時間到 realbursttime。
+
+**ln716-717: 更新 estimated burst time**
+```c
+p->estibursttime = (p->estibursttime + p->realbursttime) / 2;
+p->realbursttime = 0;
+```
+使用 exponential averaging 更新估計的 burst time：
+```
+t(n+1) = (t(n) + T(n)) / 2
+```
+這是 Shortest Job First (SJF) scheduling 的核心，用於預測下次 burst 的長度。
+
+重置 realbursttime 為 0，是為了準備記錄下次 burst。
+
+**ln719-725: 加入 waiting queue**
+```c
+procstatelog(p);
+if((pn = allocproclistnode(p)) == 0) {
+  panic("sleep: allocproclistnode");
+}
+pushbackproclist(&cn->pl, pn);
+release(&cn->lock);
+```
+分配一個 proclistnode，加到 channel 的 waiting queue 尾端。
+
+**ln727: Context switch**
+```c
+sched();
+```
+切換到 scheduler。這個 process 不會被 schedule 直到有人呼叫 `wakeup(chan)`。
+
+**ln730-734: 被喚醒後的清理**
+```c
+p->chan = 0;
+release(&p->lock);
+acquire(lk);
+```
+從 sched 返回代表被喚醒了。清除 p->chan，釋放 p->lock，重新獲取 caller 的 lock（例如: tickslock）。
+
+---
+
+### 4. Waiting → Ready: `clockintr` → `wakeup` → `pushintolist`
+
+#### kernel/proc.c/wakeup()
+
+Wakeup 喚醒在某個 channel 上睡眠的所有 process。
+
+**ln746-749: 找到 channel**
+```c
+if((cn = findchannel(chan)) == 0) {
+  return;
+}
+```
+如果沒有這個 channel，代表沒有人在等，直接返回。
+
+**ln750-769: 喚醒所有 waiting process**
+```c
+while((pn = popfrontproclist(&cn->pl)) != 0){
+  p = pn->p;
+  freeproclistnode(pn);
+  acquire(&p->lock);
+  
+  if(p == myproc()) {
+    panic("wakeup: wakeup self");
+  }
+  if(p->state != SLEEPING) {
+    panic("wakeup: not sleeping");
+  }
+  if(p->chan != chan) {
+    panic("wakeup: wrong channel");
+  }
+  
+  p->state = RUNNABLE;
+  procstatelog(p);
+  pushintolist(p);
+  
+  release(&p->lock);
+}
+```
+從 channel 的 waiting queue 逐一取出 process，檢查它們的狀態（應該是 SLEEPING，chan 應該匹配），然後設為 RUNNABLE 並加到 ready queue，完成 Waiting → Ready 轉換。
+
+Assertion 確保 data structure 的 invariant：
+- 不能喚醒自己
+- Process 是 SLEEPING
+- Channel 要匹配
+
+**ln771-772: 釋放 channel**
+```c
+cn->used = 0;
+release(&cn->lock);
+```
+Waiting queue 已經空了，釋放這個 channel（可以被其他 sleep 使用）。
+
+---
+
+#### kernel/proc.c/check_preempt()
+
+check_preempt() 實現了立即 preemption 機制。在 wakeup 後（或 fork 後），立刻檢查被喚醒的 process 是否應該搶占當前執行的 process。
+
+**ln1254-1257: 檢查是否有 current process**
+```c
+if(!myproc()){
+  printf("NULL pointer to myproc()\n");
+  return;
+}
+```
+
+**ln1262-1268: 找出 ready queue 中優先權最高的 process**
+```c
+if(L1_queue.size > 0){
+  p = L1_queue.head->next->p;
+}else if(L2_queue.size > 0){
+  p = L2_queue.head->next->p;
+}else if(L3_queue.size > 0){
+  p = L3_queue.head->next->p;
+}else return;
+```
+
+**ln1271: 檢查 lock 狀態**
+```c
+if(mycpu()->noff != 0)return;
+```
+如果持有 lock 就不能搶占（會造成 deadlock）。
+
+**ln1274-1283: Case 1 - 當前是 L1，ready queue 也有 L1**
+```c
+if(myproc()->priority >= 100){
+  if(p->priority>=100){
+    myproc()->realbursttime = myproc()->realbursttime + ticks - myproc()->lastTticks;
+    myproc()->lastTticks = ticks;
+    if(L1_cmp(p, myproc())){
+      printf("pid:%d/%d preempt(1) myproc:%d/%d ticks=%d\n", 
+             p->pid, p->priority, myproc()->pid, myproc()->priority, ticks);
+      yield();
+    }
+  }
+}
+```
+更新當前 process 的 realbursttime（已執行時間），然後用 L1_cmp 比較剩餘時間：
+```c
+int L1_cmp(struct proc *a, struct proc *b){
+  int a_value = a->estibursttime - a->realbursttime;
+  int b_value = b->estibursttime - b->realbursttime;
+  if(a_value == b_value) return a->pid < b->pid;
+  else return a_value < b_value;
+}
+```
+如果 ready queue 的 process 剩餘時間更短，就 yield。這實現了 preemptive SJF。
+
+**ln1286-1290: Case 2 - 當前是 L2，ready queue 有 L1**
+```c
+else if(myproc()->priority >= 50 && myproc()->priority <= 99){
+  if(p->priority>=100){
+    printf("pid:%d/%d preempt(2) myproc:%d/%d ticks=%d\n", 
+           p->pid, p->priority, myproc()->pid, myproc()->priority, ticks);
+    yield();
+  }
+}
+```
+L1 可以無條件搶占 L2。
+
+**ln1292-1298: Case 3 - 當前是 L3，ready queue 有 L1 或 L2**
+```c
+else if(myproc()->priority <= 49){
+  if(p->priority>=50){
+    printf("pid:%d/%d preempt(3) myproc:%d/%d ticks=%d mycpu:%d\n", 
+           p->pid, p->priority, myproc()->pid, myproc()->priority, ticks, cpuid());
+    yield();
+  }
+}
+```
+L1 或 L2 都可以搶占 L3。
+
+---
+
+### 5. Running → Terminated: `sys_exit` → `exit` → `sched`
+
+這個轉換是 process 結束執行。
+
+#### kernel/sysproc.c/sys_exit()
+
+```c
+uint64
+sys_exit(void)
+{
+  int n;
+  argint(0, &n);
+  exit(n);
+  return 0;  // not reached
+}
+```
+讀取 exit status（通常 0 代表正常結束，非 0 代表錯誤），然後呼叫 exit。
+
+---
+
+#### kernel/proc.c/exit() (ln409-447)
+
+Exit 做的事情很多：清理資源、過繼 children （or 被 init 收養）、喚醒 parent、變成 ZOMBIE。
+
+**ln440-441: 檢查不是 init**
+```c
+if(p == initproc)
+  panic("init exiting");
+```
+Init process 不能 exit，因為它是所有 orphan process 的 parent。如果 init exit，那些 process 就沒人 wait 了。
+
+**ln444-450: 關閉所有 open files**
+```c
+for(int fd = 0; fd < NOFILE; fd++){
+  if(p->ofile[fd]){
+    struct file *f = p->ofile[fd];
+    fileclose(f);
+    p->ofile[fd] = 0;
+  }
+}
+```
+Process 可能有多個 open file (stdin, stdout, 自己 open 的 file 等)。逐一呼叫 fileclose 來減少 reference count。
+
+**ln452-455: 釋放 current directory**
+```c
+begin_op();
+iput(p->cwd);
+end_op();
+p->cwd = 0;
+```
+`iput` 減少 inode 的 reference count。`begin_op` 和 `end_op` 是 file system transaction，確保操作的 atomic。
+
+**ln457-460: 過繼 children 給 init**
+```c
+acquire(&wait_lock);
+reparent(p);
+```
+Reparent 會把這個 process 的所有 children 的 parent pointer 改成 initproc。這樣這些 children 結束時，就有 init 會來 wait 它們。
+
+**ln463: 喚醒 parent**
+```c
+wakeup(p->parent);
+```
+Parent 可能在 wait() 中睡眠（等 child 結束）。這個 wakeup 會喚醒 parent，讓它可以讀取 exit status。
+
+**ln465-475: 轉換到 ZOMBIE**
+```c
+acquire(&p->lock);
+
+p->xstate = status;
+p->state = ZOMBIE;
+procstatelog(p);
+
+release(&wait_lock);
+
+sched();
+panic("zombie exit");
+```
+設定 xstate (exit status)，p->state = ZOMBIE (Running → Terminated)。
+
+呼叫 sched() 切換到 scheduler。這個 process 再也不會被 schedule 了，因為 scheduler 只選 RUNNABLE 的 process。
+
+p.s. 但如果從 sched 返回就 panic，因為這不應該發生。
+
+---
+
+#### kernel/proc.c/reparent()
+
+```c
+void
+reparent(struct proc *p)
+{
+  struct proc *pp;
+
+  for(pp = proc; pp < &proc[NPROC]; pp++){
+    if(pp->parent == p){
+      pp->parent = initproc;
+      wakeup(initproc);
+    }
+  }
+}
+```
+Loop 整個 proc table，找到所有 parent 是 p 的 process，把它們的 parent 改成 initproc。
+
+呼叫 `wakeup(initproc)` 叫醒 init（如果它在 wait）。Init 會在 main loop 中不斷呼叫 wait，回收所有 ZOMBIE children。
+
+---
+
+### 6. Ready → Running: `scheduler` → `swtch` → `popreadylist` → `swtch`
+
+這個轉換是 scheduler 選擇下一個要執行的 process。
+
+#### kernel/proc.c/scheduler()
+
+Scheduler 是每個 CPU 的 main loop，在系統啟動後就一直執行，永不返回。
+
+**理解 Ready → Running 的完整循環**：
+這個狀態轉換涉及 scheduler 的一個完整迭代：
+1. **第一個 swtch**：從上一個 process 返回到 scheduler
+2. **scheduler 繼續執行**：選擇下一個 process
+3. **popreadylist**：從 ready queue 取出 process
+4. **第二個 swtch**：切換到新 process (Ready → Running)
+
+---
+
+**ln555-556: 初始化 sorted lists**
+```c
+initsortedproclist(&L1_queue, L1_cmp);
+initsortedproclist(&L2_queue, L2_cmp);
+```
+初始化 L1 和 L2 的 sorted lists，設定比較函數。
+
+**ln558-561: Infinite loop**
+```c
+c->proc = 0;
+for(;;){
+  intr_on();
+```
+設定 `c->proc = 0` 代表這個 CPU 沒有在執行任何 process（在執行 scheduler）。
+
+`intr_on()` 啟用 interrupt 是由於 scheduler 可能會在這裡等很久（如果沒有 RUNNABLE process），需要能收到 interrupt (例如: keyboard input 喚醒某個 process)。
+
+**ln562-571: 選擇 process (從 ready queue pop)**
+```c
+if((p = popL1_queue()) == 0){
+  if((p = popL2_queue()) == 0) {
+    if((p = popreadylist()) == 0) {
+      continue;
+    }
+  }
+}
+```
+按照 L1 > L2 > L3 的順序選 process。如果都沒有 RUNNABLE process，繼續 loop（等待 interrupt）。
+
+**關鍵步驟**：
+1. 先從 ready queue **pop** 出一個 process
+2. 然後才呼叫 **swtch** 切換到該 process
+
+**ln573-576: 檢查 state**
+```c
+acquire(&p->lock);
+if(p->state != RUNNABLE) {
+  panic("scheduler: p->state != RUNNABLE");
+}
+```
+確保選出來的 process 真的是 RUNNABLE。這是 assertion，如果 fail 代表 data structure 有 bug。
+
+**ln580-584: 轉換到 RUNNING**
+```c
+p->startrunningticks = ticks;
+p->lastTticks = ticks;
+p->state = RUNNING;
+c->proc = p;
+procstatelog(p);
+```
+記錄開始執行的時間（用於計算 time slice 和 burst time），設定 p->state = RUNNING (Ready → Running)，設定 `c->proc = p` (這個 CPU 正在執行這個 process)。
+
+`lastTticks` 用於追蹤上次更新 realbursttime 的時間。
+
+**ln585: Context switch (第二個 swtch - 切換到新 process)**
+```c
+swtch(&c->context, &p->context);
+```
+這是關鍵的一行，它可以：
+1. 把 scheduler 的 register 存到 c->context
+2. 從 p->context 載入 process 的 register
+3. `ret` 到 process 的 ra
+
+對於新創建的 process，ra 是 forkret，所以會跳到 forkret。對於之前被 yield/sleep 的 process，ra 是 sched 中 swtch 的下一條指令，所以會返回到 sched，然後 sched 返回到 yield/sleep，繼續執行。
+
+**ln589-591: 清理 (第一個 swtch - 從 process 返回)**
+```c
+c->proc = 0;
+release(&p->lock);
+```
+從 swtch 返回代表 process 又呼叫了 sched (yield/sleep/exit)。設定 `c->proc = 0`，釋放 p->lock。
+
+此時 scheduler 會繼續執行，呼叫 update_priority()，然後從 ready queue 選擇下一個 process。
+
+**ln594: 更新 priority (aging 實作)**
+```c
+update_priority();
+```
+定期呼叫 update_priority 來實作 aging 機制。它會檢查所有 RUNNABLE process，如果等太久就增加 priority。
