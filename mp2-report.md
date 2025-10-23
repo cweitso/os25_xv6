@@ -1,3 +1,15 @@
+# Team Members & Contributions
+
+ ### 1. **資工系碩一 114062545 左晁瑋**
+ ### 2. **資工系碩一 114062594 吳嘉榮**
+
+| 工作項目 | 分工 |
+| -------- | -------- |
+| Trace Code | 左晁瑋 & 吳嘉榮 |
+| 功能實作 | 左晁瑋 & 吳嘉榮 |
+| 文件撰寫 | 左晁瑋 & 吳嘉榮 |
+| 功能測試 & Debug | 左晁瑋 & 吳嘉榮 |
+
 # Implmentations
 
 ## multilevel feedback queue
