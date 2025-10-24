@@ -109,9 +109,13 @@ void update_priority(void){
 ## preempt
 
 ### preempt機制
-在`proc.c/check_preempt`實作二件事:
-1. 檢查當前cpu的process, myproc()，以及ready queue中優先級最高的process p。檢查p是否可以preempt。
-2. 若可以被preempt，呼叫yield，將當前process myproc() 回到ready state。程式跳回scheduler，下一個schedule process p
+在`proc.c/check_preempt`實作:
+1. 檢查當前cpu的process, myproc()，以及ready queue中優先級最高的process p。檢查p是否可以preempt
+2. 分成myproc()是L1, L2, L3的三種情況判斷，每個情況下判斷: 
+    - 若p在更高層的queue則preempt
+    - 若p在同一層，L2 L3無法preempt, L1則呼叫函式比較優先級
+    - 若p在更低層則不preempt
+3. 若可以被preempt，呼叫yield，將當前process myproc() 切回到ready state。程式跳回scheduler，下一個schedule process p
 
 ```c
 // check if highest priority process in reaady queue, can preempt current process
@@ -202,7 +206,7 @@ if(mycpu()->noff != 1)
     - 在`proc.c/scheduler`schedule時初始化為當下tick
     - 在`proc.c/implicityield`會檢查是否要round robin
 - p->realbursttime, p->estibursttime, p->lastTticks (for L1 queue)
-    - realbursttime是spec中提到，L1 queue使用的大T，estibursttime是小t，lastTticks是補充大T的計錄
+    - realbursttime是spec中提到，L1 queue使用的大T，estibursttime是小t，lastTticks是補充大T的記錄
     - 在`proc.c/fork` `priorfork`初始化T為0, t為0
     - 在`proc.c/scheduler`初始化lastTticks為ticks
     - 在`proc.c/yield`更新T
