@@ -46,15 +46,19 @@ def parse(outputs: str):
 
 
 """
-    the correct execution order should be:
+    note: the parameter might need to adjust based on machine
+    the goal is to let P5 stay in ready queue, and aging from priority 50 to 100 (L3 to L1)
+    and after going to L1, P5 can immediate preempt P4
+    but testcase can failed if P4 keep running 1st cpu burst without sleep
 
+    the correct execution order should be:
     P4 running around 700 ticks
     P4 sleep
     P5 run 1 ticks
     P4 running around 700 ticks, but after 300 ticks (at 1000 ticks from start) P5 going to L1 queue
     P5 preempt P4 at around 1000 ticks
     P5 exit
-    P4 run the rest cpu burst
+    P4 run the rest cpu burst (total 3 cpu burst)
     P4 exit
 
 """
@@ -108,12 +112,12 @@ def test_convoy():
         # Process 5 should preempt process 4 after aging update process 5 to L1
         # check when P5 is already in L1, and swtich to running
         if (
-            curr_states[5]["running_cnt"] - prev_states[5]["running_cnt"] > 0 and entry["priority"] == 100
+            curr_states[5]["running_cnt"] - prev_states[5]["running_cnt"] > 0 and pid == 5 and entry["priority"] >= 100
         ):
+            print(curr_states[4]["state"] == "ready")
             assert (
                 curr_states[4]["state"] == "ready"
             ), f"Process 5 should preempt Process 4 when Process 5 is in L1 queue. Ticks {ticks}."
-
         # Update previous states to current states
         prev_states = deepcopy(curr_states)
 

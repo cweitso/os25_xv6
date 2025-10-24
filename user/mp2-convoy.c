@@ -15,13 +15,13 @@ int priorities[NPROCS] = {
 
 // Different number of bursts for each process
 int bursts[NPROCS] = {
-    2,
     3,
+    2,
 };
 
 // Different multipliers of bursts for each process
 int multiplier[NPROCS] = {
-    200000,  // Long burst
+    250000,  // Long burst
     1,   // Medium burst
 };
 
@@ -59,7 +59,7 @@ int main(int argc, char *argv[]) {
       simulate_work(workload * multiplier[cid]);  // Simulate some work
       proclog(i);
       
-      if(i == 0)sleep(1);
+      sleep(1);
     }
   }
 
