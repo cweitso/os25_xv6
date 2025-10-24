@@ -1282,10 +1282,6 @@ check_preempt(void)
       if(L1_cmp(p, myproc())){
         printf("pid:%d/%d preempt(1) myproc:%d/%d ticks=%d\n", p->pid, p->priority,myproc()->pid, myproc()->priority,ticks);
         yield();
-      }else{
-        //debug
-        printf("myproc:%d T=%d t=%d ticks=%d\n", myproc()->pid, myproc()->realbursttime, myproc()->estibursttime, ticks);
-        printf("p:%d T=%d t=%d ticks=%d\n", p->pid, p->realbursttime, p->estibursttime, ticks);
       }
     }
 
