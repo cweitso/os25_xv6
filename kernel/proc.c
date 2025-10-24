@@ -32,8 +32,8 @@ struct sortedproclist L2_queue;
 struct sortedproclist L1_queue;
 
 struct channel channels[NCHANNEL];
-
-void update_priority(void);
+ 
+int update_priority(void);
 struct proc* popL2_queue(void);
 struct proc* popL1_queue(void);
 void pushintolist(struct proc *p);
@@ -654,7 +654,10 @@ implicityield(void)
   if(ticks - p->startrunningticks >= 10 && p->priority<=49) {
     // yield round robin scheduling
     // for every 10 seconds yield L3 process
+    update_priority();// update aging
     yield();
+  }else{
+    if(update_priority() > 0)check_preempt();
   }
 }
 
@@ -1279,6 +1282,10 @@ check_preempt(void)
       if(L1_cmp(p, myproc())){
         printf("pid:%d/%d preempt(1) myproc:%d/%d ticks=%d\n", p->pid, p->priority,myproc()->pid, myproc()->priority,ticks);
         yield();
+      }else{
+        //debug
+        printf("myproc:%d T=%d t=%d ticks=%d\n", myproc()->pid, myproc()->realbursttime, myproc()->estibursttime, ticks);
+        printf("p:%d T=%d t=%d ticks=%d\n", p->pid, p->realbursttime, p->estibursttime, ticks);
       }
     }
 
@@ -1362,7 +1369,10 @@ popL2_queue()
   return p;
 }
 
-void update_priority(void){
+int update_priority(void){
+  // variable checking if priority is updated
+  int change_queue = 0;
+
   // L3 queue
   struct proclist *pl = &L3_queue;
   acquire(&pl->lock);
@@ -1381,7 +1391,7 @@ void update_priority(void){
     p->spentreadyticks = p->spentreadyticks + interval * 20;
     p->startreadyticks = p->startreadyticks + interval * 20;
     p->priority = p->priority + interval;
-    printf("pid:%d add priority:%d (%d, %d) \n", p->pid, interval, ticks, p->startreadyticks);
+    //if(interval > 0)printf("pid:%d add priority:%d (%d, %d) \n", p->pid, interval, ticks, p->startreadyticks);
     if(p->priority > 149)p->priority = 149;
 
     /*
@@ -1399,7 +1409,9 @@ void update_priority(void){
       pn1->next->prev = pn1->prev;
       struct proclistnode *nextptr = pn1->prev;
       pushsortedproclist(&L1_queue, pn1);
+      printf("move pid:%d to L1 queue tick=%d\n", p->pid,ticks);
       pn1 = nextptr;// keep running in for loop
+      change_queue++;
 
       // move to L2 queue
     }else if(p->priority >= 50){
@@ -1409,7 +1421,10 @@ void update_priority(void){
       pn1->next->prev = pn1->prev;
       struct proclistnode *prevptr = pn1->prev;
       pushsortedproclist(&L2_queue, pn1);
+      printf("move pid:%d to L2 queue tick=%d\n", p->pid,ticks);
       pn1 = prevptr;// keep running in for loop
+      change_queue++;
+      
     }
     
     
@@ -1434,7 +1449,7 @@ void update_priority(void){
     p->spentreadyticks = p->spentreadyticks + interval * 20;
     p->startreadyticks = p->startreadyticks + interval * 20;
     p->priority = p->priority + interval;
-    printf("pid:%d add priority:%d (%d, %d) \n", p->pid, interval, ticks, p->startreadyticks);
+    //if(interval > 0)printf("pid:%d add priority:%d (%d, %d) \n", p->pid, interval, ticks, p->startreadyticks);
     if(p->priority > 149)p->priority = 149;
     
     /*
@@ -1453,12 +1468,17 @@ void update_priority(void){
       struct proclistnode *nextptr = pn1->prev;
       pushsortedproclist(&L1_queue, pn1);
       pn1 = nextptr;// keep running in for loop
+      printf("move pid:%d to L1 queue tick=%d\n", p->pid,ticks);
+      change_queue++;
     }
   }
   release(&_l2_queue->lock);
 
   // L1 queue dont need to increase priority
 
+  // if there's any process going to higher queue, then return number
+  // the caller will decide if it need to preempt
+  return change_queue;
 }
 
 
