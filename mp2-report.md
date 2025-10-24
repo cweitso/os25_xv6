@@ -1700,3 +1700,13 @@ release(&p->lock);
 update_priority();
 ```
 定期呼叫 update_priority 來實作 aging 機制。它會檢查所有 RUNNABLE process，如果等太久就增加 priority。
+
+# Bonus
+## convoy
+
+創建Process 4 (P4)為L1 queue，跑非常久的cpu burst。創建Proceess 5(P5)在L3 queue
+測資成功條件: 在P5 aging到L1的那一刻就preempt P4
+
+這個測資可以測驗幾件事:
+1. aging的實作，是否有包含L3 queue換至L1 queue (public testcase已有L3至L2, 和L2至L1)
+2. aging prioirty的更新頻率是否夠快。在此例中每個tick都更新是最好，如果不行也至少要在20tick aging的更新時間去更新。否則在此例中就會使得長cpu burst的P4，完全佔據cpu，並且其他process透過aging也無法preempt
