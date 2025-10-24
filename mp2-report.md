@@ -85,13 +85,17 @@ int L1_cmp(struct proc *a, struct proc *b){
 每在ready queue待20個tick, 就要增加1 priority。使用`proc.h/struct proc/startreadyticks`來計算，在`proc.c/update_priority`實作。
 
 ```c
-void update_priority(void){
-  // L3 queue
-  struct proclist *pl = &L3_queue;
-  acquire(&pl->lock);
+int update_priority(void){
+  // variable checking if priority is updated
+  int change_queue = 0;
+
+  // L1 queue
+  struct sortedproclist *_l1_queue = &L1_queue;
+  acquire(&_l1_queue->lock);
   struct proclistnode *pn1;
-  for(pn1 = pl->head->next; pn1 != pl->tail; pn1 = pn1->next){
+  for(pn1 = _l1_queue->head->next; pn1 != _l1_queue->tail; pn1 = pn1->next){
     struct proc *p = pn1->p;
+    if(p->priority == 149)continue;
 
     // case where this process is just running and maybe continue
     if(p->startreadyticks < p->startrunningticks)continue;
@@ -99,12 +103,15 @@ void update_priority(void){
     //default value
     if(p->startreadyticks == 0)continue;
 
-    int interval = (ticks - p->startreadyticks) / 20;
-    p->priority = p->priority + interval;
-    if(p->priority > 149)p->priority = 149;
+    p->accreadyticks = p->accreadyticks + (ticks - p->startreadyticks);
+    int interval = (p->accreadyticks - p->spentreadyticks) / 20;
+    p->spentreadyticks = p->spentreadyticks + interval * 20;
     p->startreadyticks = p->startreadyticks + interval * 20;
+    p->priority = p->priority + interval;
 ```
-`update_priority`會被`proc.c/scheduler`呼叫，是在每次process從running回到ready，context switch回到scheduler後呼叫。
+`update_priority`會在二個時機被呼叫:
+1. 被`proc.c/scheduler`呼叫，是在每次process從running回到ready，context switch回到scheduler後呼叫。
+2. 被`proc.c/implicityield`呼叫，每次timer interrupt會檢查
 
 ## preempt
 
@@ -195,6 +202,12 @@ if(mycpu()->noff != 1)
       check_preempt();
     }
     ```
+在上述四個system call之外，aging增加priority後，若有將process移到更高層的queue，也會呼叫`check_preempt`
+
+`proc.c/implicityield`
+```c
+if(update_priority() > 0)check_preempt();
+```
 
 ### process變數使用時間點
 - p->startreadyticks (for aging)
