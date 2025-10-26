@@ -1203,11 +1203,13 @@ swtch:
 ```
 
 **ln10-23: 保存 old context**
+
 RISC-V calling convention 規定，callee-saved registers (s0-s11, ra, sp) 由 called function 保存。我們把這些 register 存到 a0 指向的 context (也就是 p->context)。
 
 Caller-saved registers (t0-t6, a0-a7) 已經由 calling function (sched) 保存在 stack 上了。C compiler 會自動產生 code 在 function call 前後保存/恢復 caller-saved registers。
 
 **ln25-38: 載入 new context**
+
 從 a1 指向的 context (mycpu()->context) 載入 scheduler 的 register。
 
 **ln40: 返回**
