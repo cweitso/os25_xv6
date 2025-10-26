@@ -1614,7 +1614,8 @@ Loop 整個 proc table，找到所有 parent 是 p 的 process，把它們的 pa
 
 Scheduler 是每個 CPU 的 main loop，在系統啟動後就一直執行，永不返回。
 
-**理解 Ready → Running 的完整循環**：
+**Ready → Running 的完整循環**：
+
 這個狀態轉換涉及 scheduler 的一個完整迭代：
 1. **第一個 swtch**：從上一個 process 返回到 scheduler
 2. **scheduler 繼續執行**：選擇下一個 process
