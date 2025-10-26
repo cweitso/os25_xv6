@@ -1301,9 +1301,9 @@ if((cn = findchannel(chan)) == 0 && (cn = allocchannel(chan)) == 0) {
 }
 release(lk);
 ```
-這個順序非常關鍵！先拿 p->lock，再放 lk (tickslock)。
+這個順序超關鍵：要先拿 p->lock，再放 lk (tickslock)。
 
-為什麼這樣？考慮如果順序相反：
+那我們假設考慮如果順序相反：
 1. 放 lk (tickslock)
 2. 另一個 CPU 執行 clockintr，ticks++，呼叫 wakeup(&ticks)
 3. 但這時候 p->state 還不是 SLEEPING，所以 wakeup 沒有效果
