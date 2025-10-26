@@ -380,7 +380,7 @@ mret
 
 #### kernel/trap.c/usertrapret()
 
-這個函式的呼叫時機是：當 kernel 要返回 user space 時（例如 system call 結束、trap 處理完畢等）。它的目的是設定好環境，讓之後從 user space 來的 trap 可以正確處理。
+這個函式的呼叫時機是：當 kernel 要返回 user space 時（例如: system call 結束、trap 處理完畢等）。它的目的是設定好環境，讓之後從 user space 來的 trap 可以正確處理。
 
 **ln97: 關閉 interrupt**
 ```c
@@ -527,13 +527,13 @@ Usertrap 是從 user space 來的 trap 的統一入口點，處理 system call�
 if((r_sstatus() & SSTATUS_SPP) != 0)
   panic("usertrap: not from user mode");
 ```
-`sstatus.SPP` bit 記錄了 trap 發生前的 privilege mode。0 代表 user mode，1 代表 supervisor mode。如果不是 0，代表有 bug（例如從 kernel mode 跳到 uservec）。
+`sstatus.SPP` bit 記錄了 trap 發生前的 privilege mode。0 代表 user mode，1 代表 supervisor mode。如果不是 0，代表有 bug（例如: 從 kernel mode 跳到 uservec）。
 
 **ln46: 設定 kernel 的 trap handler**
 ```c
 w_stvec((uint64)kernelvec);
 ```
-現在已經在 kernel 了，所以把 stvec 改成 kernelvec。這樣如果在 kernel 執行期間又發生 interrupt（例如又來一個 timer interrupt），就會走 kernelvec → kerneltrap 的路徑，而不是 uservec → usertrap。
+現在已經在 kernel 了，所以把 stvec 改成 kernelvec。這樣如果在 kernel 執行期間又發生 interrupt（例如: 又來一個 timer interrupt），就會走 kernelvec → kerneltrap 的路徑，而不是 uservec → usertrap。
 
 **ln48-51: 取得 process 和保存 PC**
 ```c
@@ -654,7 +654,7 @@ check_preempt();
 ```
 `ticks` 是一個全域變數，記錄系統啟動後經過了幾個 timer interrupt。每次 timer interrupt 就加 1。
 
-`wakeup(&ticks)` 會喚醒所有在 `&ticks` 這個 channel 上睡眠的 process。例如 `sleep` system call 會讓 process 在 `&ticks` 上睡眠，等 ticks 增加到某個值後，`clockintr` 的 `wakeup` 就會喚醒它們。
+`wakeup(&ticks)` 會喚醒所有在 `&ticks` 這個 channel 上睡眠的 process。例如: `sleep` system call 會讓 process 在 `&ticks` 上睡眠，等 ticks 增加到某個值後，`clockintr` 的 `wakeup` 就會喚醒它們。
 
 `check_preempt()` 會判斷是否要立刻搶占。
 
