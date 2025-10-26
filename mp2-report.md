@@ -412,7 +412,7 @@ Trapframe 是一個 page，每個 process 都有一個，用來保存 user regis
 
 要存到 trapframe 是因為等一下 uservec 會需要這些資訊來切換到 kernel 環境，但 uservec 是在 user page table 的環境下執行的，不能直接存取 kernel 的全域變數。而 Trapframe 在 user page table 和 kernel page table 中都有 mapping（在 TRAPFRAME 這個固定的虛擬位址），所以 uservec 可以透過 trapframe 取得這些資訊。
 
-p.s. 同理當初 mp1 做 ecall 從 uservec 到 kernelvec
+p.s. 同理當初 mp1 做 ecall 從 uservec 到 usertrap 的場景
 
 **ln114-117: 設定返回 user mode 的狀態**
 ```c
