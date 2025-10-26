@@ -395,7 +395,7 @@ w_stvec(trampoline_uservec);
 ```
 `stvec` (supervisor trap vector) register 決定了 supervisor mode 的 trap 會跳到哪裡。這裡把它設為 uservec 的位址。
 
-為什麼要用 `TRAMPOLINE + (uservec - trampoline)` 這種寫法？因為 trampoline 這一頁的 code 在 user page table 和 kernel page table 中都有 mapping，而且都是在 `TRAMPOLINE` 這個固定的虛擬位址。`(uservec - trampoline)` 計算的是 uservec 在 trampoline page 中的 offset，加上 TRAMPOLINE 就得到 uservec 的虛擬位址。
+用這樣寫 `TRAMPOLINE + (uservec - trampoline)` 是因為 trampoline 這一頁的 code 在 user page table 和 kernel page table 中都有 mapping，而且都是在 `TRAMPOLINE` 這個固定的虛擬位址。`(uservec - trampoline)` 計算的是 uservec 在 trampoline page 中的 offset，加上 TRAMPOLINE 就得到 uservec 的虛擬位址。
 
 **ln105-108: 設定 trapframe**
 ```c
