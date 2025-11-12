@@ -70,9 +70,12 @@
 //   TRAPFRAME (p->trapframe, used by the trampoline)
 //   TRAMPOLINE (the same page as in the kernel)
 #define TRAPFRAME (TRAMPOLINE - PGSIZE)
+
 #ifdef LAB_PGTBL
+// MP3: Define virtual address for USYSCALL page
 #define USYSCALL (TRAPFRAME - PGSIZE)
 
+// MP3: User-accessible read-only page for system call info
 struct usyscall {
   int pid;  // Process ID
 };

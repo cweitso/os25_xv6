@@ -92,6 +92,9 @@ enum procstate
   ZOMBIE
 };
 
+// Forward declaration for MP3
+struct usyscall;
+
 // Per-process state
 struct proc
 {
@@ -116,5 +119,7 @@ struct proc
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  
   /* mp3 TODO */
+  struct usyscall *usyscall;   // MP3: Shared read-only page with process info
 };

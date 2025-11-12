@@ -457,6 +457,9 @@ int copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
 }
 
 /* Helper function to recursively print page table entries */
+// pagetable: current page table
+// level: current level in the page table (2 for root, down to 0)
+// va_base: base virtual address constructed from higher levels
 static void vmprint_recursive(pagetable_t pagetable, int level, uint64 va_base)
 {
   // Each page table has 512 entries
