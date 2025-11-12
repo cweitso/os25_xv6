@@ -456,11 +456,58 @@ int copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
   }
 }
 
+/* Helper function to recursively print page table entries */
+static void vmprint_recursive(pagetable_t pagetable, int level, uint64 va_base)
+{
+  // Each page table has 512 entries
+  for (int i = 0; i < 512; i++)
+  {
+    pte_t pte = pagetable[i];
+    
+    // Only print valid PTEs
+    if (pte & PTE_V)
+    {
+      // Calculate virtual address for this PTE
+      // The VA is constructed from the indices at each level
+      uint64 va = va_base | ((uint64)i << (12 + 9 * level));
+      
+      // Get physical address from PTE
+      uint64 pa = PTE2PA(pte);
+      
+      // Print indentation: 2 * (3 - level) spaces
+      // Level 2: 2 spaces, Level 1: 4 spaces, Level 0: 6 spaces
+      for (int j = 0; j < 2 * (3 - level); j++)
+        printf(" ");
+      
+      // Print index and PTE value
+      printf("%d: pte=%p va=%p pa=%p", i, pte, va, pa);
+      
+      // Print flags
+      if (pte & PTE_V) printf(" V");
+      if (pte & PTE_R) printf(" R");
+      if (pte & PTE_W) printf(" W");
+      if (pte & PTE_X) printf(" X");
+      if (pte & PTE_U) printf(" U");
+      printf("\n");
+      
+      // If this PTE points to a lower-level page table (not a leaf),
+      // recursively print it
+      // A leaf PTE has R, W, or X bits set
+      if (level > 0 && (pte & (PTE_R | PTE_W | PTE_X)) == 0)
+      {
+        // This is a pointer to a lower-level page table
+        pagetable_t child = (pagetable_t)pa;
+        vmprint_recursive(child, level - 1, va);
+      }
+    }
+  }
+}
+
 /* Print multi layer page table. */
 void vmprint(pagetable_t pagetable)
 {
-  /* mp3 TODO */
-  panic("not implemented yet\n");
+  printf("page table %p\n", pagetable);
+  vmprint_recursive(pagetable, 2, 0);
 }
 
 /* Map pages to physical memory or swap space. */
