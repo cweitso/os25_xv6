@@ -10,8 +10,9 @@
 int handle_pgfault()
 {
     /* Find the address that caused the fault */
-    /* uint64 va = r_stval(); */
-
-    /* mp3 TODO */
-    panic("not implemented yet\n");
+    uint64 va = r_stval();
+    // sz is the start address of page table that include va
+    uint64 sz = PGROUNDDOWN(va);
+    uvmalloc(myproc()->pagetable, sz, sz + PGSIZE, PTE_W | PTE_X);
+    return 0;
 }

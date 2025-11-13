@@ -302,10 +302,19 @@ int growproc(int n)
   sz = p->sz;
   if (n > 0)
   {
-    if ((sz = uvmalloc(p->pagetable, sz, sz + n, PTE_W)) == 0)
-    {
-      return -1;
+    // update page table lv2, lv1 valid bit (should be valid)
+    uint a = PGROUNDUP(sz-1);
+    if(a > sz + n - 1){
+      uint64 last = PGROUNDDOWN(sz + n - 1);
+      for (;;)
+      {
+        walk(myproc()->pagetable, a, 1);
+        if (a == last)break;
+        a += PGSIZE;
+      }
     }
+    p->sz = sz + n;
+    return 0;
   }
   else if (n < 0)
   {

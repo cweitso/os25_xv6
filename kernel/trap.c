@@ -68,6 +68,12 @@ void usertrap(void)
   {
     // ok
   }
+  else if(r_scause() == 13 || r_scause() == 15)
+  {
+    // mp3: page fault
+    handle_pgfault();
+    // go back to previous instruction (?)=
+  }
   else
   {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
