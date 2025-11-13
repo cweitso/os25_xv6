@@ -468,8 +468,8 @@ static void vmprint_recursive(pagetable_t pagetable, int level, uint64 va_base)
   {
     pte_t pte = pagetable[i];
     
-    // Only print valid PTEs
-    if (pte & PTE_V)
+    // Only print valid PTEs, or swapped in disk
+    if (pte & (PTE_V | PTE_S))
     {
       // Calculate virtual address for this PTE
       // The VA is constructed from the indices at each level
@@ -486,12 +486,16 @@ static void vmprint_recursive(pagetable_t pagetable, int level, uint64 va_base)
       // Print index and PTE value
       printf("%d: pte=%p va=%p pa=%p", i, pte, va, pa);
       
+      // Print disk no
+      if (pte & PTE_S) printf(" blockno=%p", pa >> PGSHIFT);
+
       // Print flags
       if (pte & PTE_V) printf(" V");
       if (pte & PTE_R) printf(" R");
       if (pte & PTE_W) printf(" W");
       if (pte & PTE_X) printf(" X");
       if (pte & PTE_U) printf(" U");
+      if (pte & PTE_S) printf(" S");
       printf("\n");
       
       // If this PTE points to a lower-level page table (not a leaf),
@@ -517,6 +521,62 @@ void vmprint(pagetable_t pagetable)
 /* Map pages to physical memory or swap space. */
 int madvise(uint64 base, uint64 len, int advice)
 {
-  /* mp3 TODO */
-  panic("not implemented yet\n");
+  // check if mememory region is legal
+  if(base < 0)return -1;
+  if(base + len > myproc()->sz)return -1;
+
+  if(advice == MADV_NORMAL){
+    return 0;
+  }
+  else if(advice == MADV_WILLNEED)
+  {
+    // try to swap to memory
+    pte_t *pte;
+    uint64 a = PGROUNDDOWN(base);
+    uint64 last = PGROUNDDOWN(base + len - 1);
+    for (;;)
+    {
+      if ((pte = walk(myproc()->pagetable, a, 0)) == 0)return -1;
+      if(*pte & PTE_S)
+      {
+        //swap from disk to memory
+        begin_op();
+        uint64 blockno = PTE2BLOCKNO(*pte);
+        char *pa = kalloc();
+        read_page_from_disk(ROOTDEV, pa, blockno);
+        bfree_page(ROOTDEV, blockno);
+        *pte = (PA2PTE(pa) | PTE_V) & (~PTE_S);
+        end_op();
+      }
+
+      if (a == last)break;
+      a += PGSIZE;
+    }
+  }
+  else if(advice == MADV_DONTNEED)
+  {
+    // try to swap to disk
+    pte_t *pte;
+    uint64 a = PGROUNDDOWN(base);
+    uint64 last = PGROUNDDOWN(base + len - 1);
+    for (;;)
+    {
+      if ((pte = walk(myproc()->pagetable, a, 0)) == 0)return -1;
+      if(*pte & PTE_V)
+      {
+        //swap from memory to disk
+        begin_op();
+        uint64 blockno = balloc_page(ROOTDEV);
+        write_page_to_disk(ROOTDEV, (char *)PTE2PA(*pte), blockno);
+        kfree((void *)PTE2PA(*pte));
+        /* Create a PTE from a BLOCKNO and flag bits */
+        *pte = BLOCKNO2PTE(blockno) | PTE_FLAGS(*pte);
+        *pte = (*pte | PTE_S) & (~PTE_V);
+        end_op();
+      }
+      if (a == last)break;
+      a += PGSIZE;
+    }
+  }
+  return 0;
 }
