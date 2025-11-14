@@ -308,7 +308,8 @@ int growproc(int n)
       uint64 last = PGROUNDDOWN(sz + n - 1);
       for (;;)
       {
-        walk(myproc()->pagetable, a, 1);
+        pte_t *pte = walk(myproc()->pagetable, a, 1);
+        *pte = 0;// clear out
         if (a == last)break;
         a += PGSIZE;
       }
