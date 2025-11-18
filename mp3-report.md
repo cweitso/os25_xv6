@@ -13,12 +13,49 @@
 # Trace Code
 1. How does xv6 run a user program?
     1. kernel/main.c/main()
+        - ln31 呼叫userinit()初始化第一個user process
+        - ln44 呼叫scheduler()開始排程
     2. kernel/proc.c/scheduler()
+        - ln474 迴圈遍歷所有process
+        - ln477 若process state為RUNNABLE
+        - ln482 將process state改為RUNNING
+        - ln484 呼叫swtch(&c->context, &p->context)切換context
     3. kernel/switch.S
+        - ln10-23 將當前context (scheduler's registers) 存到old context (a0)
+        - ln25-38 從new context (a1，即process's context) 載入registers
+        - ln40 ret返回，此時ra已被設定為forkret
     4. kernel/proc.c/forkret()
+        - ln538 釋放process lock
+        - ln540-546 若為第一次執行則初始化file system
+        - ln549 呼叫usertrapret()
     5. kernel/trap.c/usertrapret()
+        - ln98 關閉interrupt
+        - ln101-102 設定stvec指向trampoline中的uservec
+        - ln106-109 設定trapframe的kernel相關資訊 (satp, sp, trap handler, hartid)
+        - ln115-118 設定sstatus，清除SPP為user mode，啟用SPIE
+        - ln121 設定sepc為saved user pc
+        - ln124 準備user page table的satp值
+        - ln130 跳至trampoline.S中的userret
     6. kernel/trampoline.S/userret: (Note: In userinit function, we put initcode into the user page table)
+        - ln108-110 切換到user page table (寫入satp並flush TLB)
+        - ln112 設定a0為TRAPFRAME地址
+        - ln115-144 從TRAPFRAME恢復所有user registers
+        - ln147 恢復a0 register
+        - ln151 執行sret返回user mode，PC跳至sepc (對initcode來說是0)
     7. kernel/exec.c/exec()
+        - initcode執行後會呼叫exec系統呼叫來載入/init程式
+        - ln36-40 開啟並讀取ELF header
+        - ln43-47 檢查ELF header/magic number
+        - ln49-50 呼叫proc_pagetable()建立新的page table
+        - ln53-63 遍歷program headers，讀取並載入program segments
+        - ln64-65 呼叫uvmalloc()分配記憶體，flags2perm將ELF flags轉換為PTE permissions
+        - ln68 呼叫loadseg()載入segment資料到實體記憶體
+        - ln81-85 分配user stack (兩個pages，第一個作為guard page)
+        - ln86 呼叫uvmclear()清除guard page的PTE_U flag
+        - ln91-121 將arguments push到stack
+        - ln124-128 更新process的pagetable, sz, epc (entry point) 和sp
+        - ln129 呼叫proc_freepagetable()釋放舊的page table
+        
 2. How does xv6 allocate physical memory and map it into the process’s virtual address space?
     1. user/user.h/sbrk(): system call interface
     2. user/usys.pl
