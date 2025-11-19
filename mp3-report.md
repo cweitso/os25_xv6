@@ -73,6 +73,207 @@
 
 # Implementations
 
+## 1. Print Page Table
+
+**目標**：在 `kernel/vm.c` 中實作 `vmprint()` 來遍歷並 print 顯示出 xv6 的三層 page table 結構
+
+### Steps：
+
+### 1.1 建立遞迴 helper function `vmprint_recursive()`
+
+此函數負責遞迴遍歷 page table 的每一層，並依照層級縮排顯示 PTE 資訊
+
+```c
+void vmprint_recursive(pagetable_t pagetable, int level, uint64 va_base)
+{
+  // 遍歷當前 page table 的 512 個 PTE
+  for (int i = 0; i < 512; i++)
+  {
+    pte_t pte = pagetable[i];
+
+    // 跳過無效的 PTE
+    if ((pte & PTE_V) == 0)
+      continue;
+
+    // 計算當前 PTE 對應的虛擬地址
+    // 根據 level 決定 shift 的位數: level 2 -> shift 30, level 1 -> shift 21, level 0 -> shift 12
+    uint64 va = va_base | ((uint64)i << (12 + 9 * level));
+
+    // 輸出縮排: 每層縮排 2 空格，總縮排 = 2 * (3 - level - 1)
+    for (int j = 0; j < (2 - level); j++)
+      printf(" ");
+
+    // 輸出 PTE index 和完整的 64-bit PTE 值
+    printf("%d: pte=%p", i, pte);
+
+    // 計算並輸出虛擬地址和物理地址 (不含 offset)
+    uint64 pa = PTE2PA(pte);
+    printf(" va=%p pa=%p", va, pa);
+
+    // 輸出 PTE flags
+    if (pte & PTE_V) printf(" V");
+    if (pte & PTE_R) printf(" R");
+    if (pte & PTE_W) printf(" W");
+    if (pte & PTE_X) printf(" X");
+    if (pte & PTE_U) printf(" U");
+    printf("\n");
+
+    // 判斷是否為分支 PTE (指向下一層 page table)
+    // 分支 PTE 的特徵: V=1 但 R=W=X=0
+    if ((pte & PTE_V) && !(pte & (PTE_R | PTE_W | PTE_X)))
+    {
+      // 遞迴處理 lower-level page table
+      if (level > 0)
+      {
+        uint64 child = PTE2PA(pte);
+        vmprint_recursive((pagetable_t)child, level - 1, va);
+      }
+    }
+  }
+}
+```
+
+### 1.2 實作主函數 `vmprint()`
+
+```c
+void vmprint(pagetable_t pagetable)
+{
+  printf("page table %p\n", pagetable);
+  vmprint_recursive(pagetable, 2, 0);
+}
+```
+
+**概念說明**：
+
+1. **三層頁表結構**：RISC-V Sv39 使用 39-bit 虛擬地址，分為三個 9-bit 索引 (L2, L1, L0) 和 12-bit offset
+2. **虛擬地址計算**：
+    - Level 2: va = i << 30 (左移 30 bits)
+    - Level 1: va = base | (i << 21)
+    - Level 0: va = base | (i << 12)
+3. **分支 PTE 識別**：只有 V bit 為 1，但 R/W/X 都為 0 的 PTE 才是指向下層 page table 的分支 node
+4. **物理地址轉換**：使用 `PTE2PA()` macro 將 PTE 轉換為物理地址
+
+---
+
+## 2. Add a read only share page (vDSO)
+
+**目標**：為每個 process 分配一個 read-only share page，映射到固定虛擬地址 `USYSCALL`，用於存放 process 的 PID，避免開銷大的 system call
+
+### Steps: 
+
+### 2.1 修改 `kernel/proc.h`
+
+在 `struct proc` 中新增指向 usyscall page 的指標：
+
+```c
+struct proc {
+  struct spinlock lock;
+  ...
+  pagetable_t pagetable;       // User page table
+  struct usyscall *usyscall;   // vDSO page (新增)
+  ...
+};
+```
+
+### 2.2 修改 `kernel/proc.c/allocproc()`
+
+在分配新 process 時，配置並初始化 usyscall page：
+
+```c
+static struct proc* allocproc(void)
+{
+  ...
+
+  // Allocate a page for usyscall
+  if ((p->usyscall = (struct usyscall *)kalloc()) == 0)
+  {
+    freeproc(p);
+    release(&p->lock);
+    return 0;
+  }
+
+  // Initialize the usyscall page with current PID
+  p->usyscall->pid = p->pid;
+
+  ...
+}
+```
+
+### 2.3 修改 `kernel/proc.c/proc_pagetable()`
+
+將 usyscall page 映射到 user page table 的固定位址 `USYSCALL`：
+
+```c
+pagetable_t proc_pagetable(struct proc *p)
+{
+  ...
+
+  // Map the usyscall page at USYSCALL (read-only for user)
+  if (mappages(p->pagetable, USYSCALL, PGSIZE,
+               (uint64)(p->usyscall), PTE_R | PTE_U) < 0)
+  {
+    uvmunmap(p->pagetable, TRAMPOLINE, 1, 0);
+    uvmfree(p->pagetable, 0);
+    return 0;
+  }
+
+  return p->pagetable;
+}
+```
+
+### 2.4 修改 `kernel/proc.c/proc_freepagetable()`
+
+釋放 page table 時，取消映射 usyscall page (但不釋放 physical memory)：
+
+```c
+void proc_freepagetable(pagetable_t pagetable, uint64 sz)
+{
+  uvmunmap(pagetable, TRAMPOLINE, 1, 0);
+  uvmunmap(pagetable, TRAPFRAME, 1, 0);
+  uvmunmap(pagetable, USYSCALL, 1, 0);  // 新增: 取消映射 usyscall
+  uvmfree(pagetable, sz);
+}
+```
+
+### 2.5 修改 `kernel/proc.c/freeproc()`
+
+釋放 process 時，釋放 usyscall page 的 physical memory：
+
+```c
+static void freeproc(struct proc *p)
+{
+  if (p->trapframe)
+    kfree((void *)p->trapframe);
+  p->trapframe = 0;
+
+  // Free usyscall page
+  if (p->usyscall)
+    kfree((void *)p->usyscall);
+  p->usyscall = 0;
+
+  if (p->pagetable)
+    proc_freepagetable(p->pagetable, p->sz);
+  ...
+}
+```
+
+**概念說明：**
+
+1. **唯讀映射**：使用 `PTE_R | PTE_U`，允許 user space 讀取但不可寫入
+2. **固定地址映射**：`USYSCALL` 在 `kernel/memlayout.h` 中定義為固定虛擬地址
+3. **記憶體管理**：
+    - `kalloc()` 分配 physical memory
+    - `mappages()` 建立虛擬到實體地址的映射
+    - `uvmunmap()` 取消映射 (do_free=0 表示不釋放 physical memory)
+    - `kfree()` 釋放 physical memory
+4. **生命週期**：usyscall 頁面在 process 創建時 allocate，在 process 銷毀時 free
+
+p.s. 這樣的實作方式確保：
+
+- 每個 process 都有獨立的 usyscall 頁面
+- User space 可以直接讀取 PID，無需 system call
+- 正確的記憶體分配與釋放，避免 memory leak
+
 ## 3. Generate a Page Fault
 
 ### 3.1 lazy allocation
