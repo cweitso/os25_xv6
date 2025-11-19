@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+
+from gradelib import *
+import re
+
+runner = Runner(save("xv6.out"))
+
+# Helpers to match a leaf PTE state for a specific VA line in vmprint
+
+def _match_faulted_leaf(r, va_hex):
+    # A resident leaf has V R W X U and no S
+    r.match(rf"^      [0-9]+: pte=0x[0-9a-f]+ va=0x{va_hex} pa=0x[0-9a-f]+ V R W X U$")
+
+
+def _match_swapped_leaf(r, va_hex):
+    # A swapped leaf shows blockno and S, and no V
+    r.match(rf"^      [0-9]+: pte=0x[0-9a-f]+ va=0x{va_hex} pa=0x[0-9a-f]+ blockno=0x[0-9a-f]+ R W X U S$")
+
+
+@test(5, "bonus single-page paging lifecycle")
+def test_bonus_single_page():
+    # Run the simplified user program
+    runner.run_qemu(shell_script(["mp3_bonus_pgfault_disk"]))
+
+    # Step1: after sbrk but before touching, vmprint should not yet show the new page
+    runner.match(r"^# Step1: post-sbrk \(no mapping yet\)$")
+    # Capture the target VA printed by the program
+    m = re.search(r"^# target_va=(0x[0-9a-f]+)$", runner.qemu.output, re.M)
+    assert m, "target_va not printed"
+    va = m.group(1)
+    va_hex = va[2:].rjust(16, '0')
+
+    # Step2: after first page fault, the page should be mapped resident
+    runner.match(r"^# Step2: after page fault$")
+    _match_faulted_leaf(runner, va_hex)
+
+    # Step3: after swapping out, the same VA should be marked swapped (S with blockno)
+    runner.match(r"^# Step3: swapped out$")
+    _match_swapped_leaf(runner, va_hex)
+
+    # Step4: after faulting again, it should be resident
+    runner.match(r"^# Step4: after swap-in fault$")
+    _match_faulted_leaf(runner, va_hex)
+
+run_tests()
