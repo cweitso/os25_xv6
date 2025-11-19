@@ -547,6 +547,11 @@ int madvise(uint64 base, uint64 len, int advice)
         bfree_page(ROOTDEV, blockno);
         *pte = (PA2PTE(pa) | PTE_V) & (~PTE_S);
         end_op();
+      }else if(*pte & PTE_V)
+      {
+        // lazy allocation
+        char *pa = kalloc();
+        *pte = (PA2PTE(pa) | PTE_V) & (~PTE_S);
       }
 
       if (a == last)break;
