@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+
+import re
+from gradelib import *
+
+r = Runner(save("xv6.out"))
+
+@test(5, "Read-only page: Fork behavior")
+def test_readonly_fork():
+    """
+    測試 fork 後 read-only page 的行為
+    驗證子 process 有獨立的 read-only page 和正確的 PID
+    """
+    r.run_qemu(shell_script(["mp3_bonus_fork"]), timeout=15)
+    
+    # 檢查父子的 PID 輸出
+    r.match(r"parent pid: \d+")
+    r.match(r"child pid: \d+")
+    r.match(r"fork test: OK")
+
+run_tests()
