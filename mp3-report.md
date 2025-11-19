@@ -426,3 +426,13 @@ if (pte & PTE_S) printf(" blockno=%p", pa >> PGSHIFT);
 ...省略中間
 if (pte & PTE_S) printf(" S");
 ```
+
+# Bonus
+## page fault on disk
+測試page fault若發生在disk要如何處理
+測資:
+- 分配一個page
+- access memory，觸發page fault，allocate memory
+- 呼叫madvise，swap至disk
+- 再次access memory，觸發page fault，swap back to memory
+
