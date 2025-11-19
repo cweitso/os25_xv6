@@ -430,6 +430,7 @@ if (pte & PTE_S) printf(" S");
 # Bonus
 ## page fault on disk
 測試page fault若發生在disk要如何處理
+
 測資內容:
 - 用sbrk lazy allocate三個page
 - access memory，觸發page fault，allocate memory
@@ -499,6 +500,7 @@ page table 0x0000000087f4e000
 測資考驗: 
 1. 對於disk, memory交錯的一塊記憶體，統一用madvise MADV_DONTNEED能否全部swap out
 2. 對於未allocate的memory，用madvise MADV_WILLNEED，能否順利allocate
+
 測資內容:
 - 用sbrk lazy allocate三個page
 - 呼叫madvise MADV_WILLNEED，把第二個page allocate至memory
