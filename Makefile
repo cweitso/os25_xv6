@@ -193,8 +193,8 @@ UPROGS=\
 	$U/_mp3_1\
 	$U/_mp3_2\
 	$U/_mp3_3\
+	$U/_mp3_bonus_fork\
 	$U/_mp3_bonus_pgfault_disk\
-
 
 
 

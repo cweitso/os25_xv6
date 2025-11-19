@@ -3,9 +3,21 @@
 from gradelib import *
 import re
 
-runner = Runner(save("xv6.out"))
+r = Runner(save("xv6.out"))
+runner = r
 
-# Helpers to match a leaf PTE state for a specific VA line in vmprint
+@test(5, "Read-only page: Fork behavior")
+def test_readonly_fork():
+    """
+    測試 fork 後 read-only page 的行為
+    驗證子 process 有獨立的 read-only page 和正確的 PID
+    """
+    r.run_qemu(shell_script(["mp3_bonus_fork"]), timeout=15)
+    
+    # 檢查父子的 PID 輸出
+    r.match(r"parent pid: \d+")
+    r.match(r"child pid: \d+")
+    r.match(r"fork test: OK")
 
 def _match_faulted_leaf(r, va_hex):
     # A resident leaf has V R W X U and no S
