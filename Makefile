@@ -195,6 +195,7 @@ UPROGS=\
 	$U/_mp3_3\
 	$U/_mp3_bonus_fork\
 	$U/_mp3_bonus_pgfault_disk\
+	$U/_mp3_madvise\
 
 
 

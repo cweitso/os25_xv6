@@ -31,27 +31,91 @@ def _match_swapped_leaf(r, va_hex):
 
 @test(5, "bonus single-page paging lifecycle")
 def test_bonus_single_page():
-    # Run the simplified user program
     runner.run_qemu(shell_script(["mp3_bonus_pgfault_disk"]))
-
-    # Step1: after sbrk but before touching, vmprint should not yet show the new page
     runner.match(r"^# Step1: post-sbrk \(no mapping yet\)$")
-    # Capture the target VA printed by the program
     m = re.search(r"^# target_va=(0x[0-9a-f]+)$", runner.qemu.output, re.M)
     assert m, "target_va not printed"
     va = m.group(1)
     va_hex = va[2:].rjust(16, '0')
-
-    # Step2: after first page fault, the page should be mapped resident
     runner.match(r"^# Step2: after page fault$")
     _match_faulted_leaf(runner, va_hex)
-
-    # Step3: after swapping out, the same VA should be marked swapped (S with blockno)
     runner.match(r"^# Step3: swapped out$")
     _match_swapped_leaf(runner, va_hex)
-
-    # Step4: after faulting again, it should be resident
     runner.match(r"^# Step4: after swap-in fault$")
     _match_faulted_leaf(runner, va_hex)
+
+def _find_page_indices(output, vas):
+    # Return dict va_hex -> present/swapped via regex classification (searching only in provided segment)
+    res = {}
+    for va in vas:
+        va_hex = va[2:].rjust(16,'0')
+        present_pat = rf"^      [0-9]+: pte=0x[0-9a-f]+ va=0x{va_hex} pa=0x[0-9a-f]+ V R W X U$"
+        swapped_pat = rf"^      [0-9]+: pte=0x[0-9a-f]+ va=0x{va_hex} pa=0x[0-9a-f]+ blockno=0x[0-9a-f]+ R W X U S$"
+        if re.search(present_pat, output, re.M):
+            res[va_hex] = 'present'
+        elif re.search(swapped_pat, output, re.M):
+            res[va_hex] = 'swapped'
+        else:
+            res[va_hex] = 'absent'
+    return res
+
+# Helper to extract output segment between two marker lines (regexes)
+# If next_regex not found, segment extends to end.
+def _segment_between(out, current_regex, next_regex):
+    mcur = re.search(current_regex, out, re.M)
+    assert mcur, f"missing marker: {current_regex}"
+    start = mcur.end()
+    if next_regex:
+        mnext = re.search(next_regex, out[start:], re.M)
+        end = start + mnext.start() if mnext else len(out)
+    else:
+        end = len(out)
+    return out[start:end]
+
+@test(8, "madvise swapping lifecycle")
+def test_madvise_swapping():
+    runner.run_qemu(shell_script(["mp3_madvise"]))
+    out = runner.qemu.output
+
+    # Capture addresses from Step1 segment
+    runner.match(r"^# MADVISE Step1: sbrk 3 pages$")
+    m = re.search(r"^# base_va=(0x[0-9a-f]+) page1_va=(0x[0-9a-f]+) page2_va=(0x[0-9a-f]+) page3_va=(0x[0-9a-f]+)$", out, re.M)
+    assert m, "address line missing"
+    base, page1, page2, page3 = m.groups()
+
+    # Define marker regexes
+    rg2 = r"^# MADVISE Step2: after WILLNEED page2$"
+    rg3 = r"^# MADVISE Step3: after touching page1 & page3$"
+    rg4 = r"^# MADVISE Step4: after DONTNEED page2$"
+    rg5 = r"^# MADVISE Step5: after DONTNEED all 3 pages$"
+
+    # Step2
+    runner.match(rg2)
+    seg2 = _segment_between(out, rg2, rg3)
+    states = _find_page_indices(seg2, [page1, page2, page3])
+    assert states[page2[2:].rjust(16,'0')] == 'present', "page2 not resident after WILLNEED"
+
+    # Step3
+    runner.match(rg3)
+    seg3 = _segment_between(out, rg3, rg4)
+    states = _find_page_indices(seg3, [page1, page2, page3])
+    for p in [page1, page2, page3]:
+        assert states[p[2:].rjust(16,'0')] == 'present', f"{p} not resident after touches"
+
+    # Step4
+    runner.match(rg4)
+    seg4 = _segment_between(out, rg4, rg5)
+    states = _find_page_indices(seg4, [page1, page2, page3])
+    assert states[page2[2:].rjust(16,'0')] == 'swapped', "page2 not swapped after DONTNEED"
+    assert states[page1[2:].rjust(16,'0')] == 'present', "page1 should remain resident"
+    assert states[page3[2:].rjust(16,'0')] == 'present', "page3 should remain resident"
+
+    # Step5
+    runner.match(rg5)
+    seg5 = _segment_between(out, rg5, None)
+    states = _find_page_indices(seg5, [page1, page2, page3])
+    for p in [page1, page2, page3]:
+        assert states[p[2:].rjust(16,'0')] == 'swapped', f"{p} not swapped after final DONTNEED"
+
 
 run_tests()
