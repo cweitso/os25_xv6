@@ -338,11 +338,31 @@ else if(r_scause() == 13 || r_scause() == 15)
 在`kernel/paging.c`，從r_stval()得到page fault發生的記憶體位址`va`，再得到對應的page`sz`。呼叫uvmalloc會在`sz`的位址，allocate一個page大小的記憶體，並把新的PTE寫入到page table中
 新創建的page table必須有PTE flags: `PTE_U PTE_R PTE_W PTE_X`，其中`PTE_U PTE_R`在`uvmalloc`裡已會寫入，要額外傳入`PTE_W PTE_X`作為permission參數
 ```c
-int handle_pgfault(){
+int handle_pgfault()
+{
+    /* Find the address that caused the fault */
     uint64 va = r_stval();
     // sz is the start address of page table that include va
     uint64 sz = PGROUNDDOWN(va);
-    uvmalloc(myproc()->pagetable, sz, sz + PGSIZE, PTE_W | PTE_X);
+
+    // check if this page is in disk
+    pte_t *pte;
+    pte = walk(myproc()->pagetable, sz, 0);
+
+    if((*pte) & PTE_S)
+    {
+        //swap from disk to memory
+        begin_op();
+        uint64 blockno = PTE2BLOCKNO(*pte);
+        char *pa = kalloc();
+        read_page_from_disk(ROOTDEV, pa, blockno);
+        bfree_page(ROOTDEV, blockno);
+        uint64 original_BIT = *pte & PXMASK;
+        *pte = (PA2PTE(pa) | original_BIT | PTE_V) & (~PTE_S);
+        end_op();
+    }
+    else uvmalloc(myproc()->pagetable, sz, sz + PGSIZE, PTE_W | PTE_X | PTE_U | PTE_R);
+
     return 0;
 }
 ```
@@ -393,30 +413,35 @@ else if(advice == MADV_DONTNEED)
 - `bfree_page(ROOTDEV, blockno);` 釋放disk空間
 ```c
 else if(advice == MADV_WILLNEED)
+{
+  // try to swap to memory
+  pte_t *pte;
+  uint64 a = PGROUNDDOWN(base);
+  uint64 last = PGROUNDDOWN(base + len - 1);
+  for (;;)
   {
-    // try to swap to memory
-    pte_t *pte;
-    uint64 a = PGROUNDDOWN(base);
-    uint64 last = PGROUNDDOWN(base + len - 1);
-    for (;;)
+    if ((pte = walk(myproc()->pagetable, a, 0)) == 0)return -1;
+    if(*pte & PTE_S)
     {
-      if ((pte = walk(myproc()->pagetable, a, 0)) == 0)return -1;
-      if(*pte & PTE_S)
-      {
-        //swap from disk to memory
-        begin_op();
-        uint64 blockno = PTE2BLOCKNO(*pte);
-        char *pa = kalloc();
-        read_page_from_disk(ROOTDEV, pa, blockno);
-        bfree_page(ROOTDEV, blockno);
-        *pte = (PA2PTE(pa) | PTE_V) & (~PTE_S);
-        end_op();
-      }
-
-      if (a == last)break;
-      a += PGSIZE;
+      //swap from disk to memory
+      begin_op();
+      uint64 blockno = PTE2BLOCKNO(*pte);
+      char *pa = kalloc();
+      read_page_from_disk(ROOTDEV, pa, blockno);
+      bfree_page(ROOTDEV, blockno);
+      *pte = (PA2PTE(pa) | PTE_V) & (~PTE_S);
+      end_op();
+    }else if((*pte & PTE_V) == 0)
+    {
+      // lazy allocation
+      char *pa = kalloc();
+      *pte = (PA2PTE(pa) | PTE_V | PTE_W | PTE_X | PTE_U | PTE_R) & (~PTE_S);
     }
+
+    if (a == last)break;
+    a += PGSIZE;
   }
+}
 ```
 
 ### 4.3 modify vmprint_recursive

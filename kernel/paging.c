@@ -17,17 +17,6 @@ int handle_pgfault()
     // check if this page is in disk
     pte_t *pte;
     pte = walk(myproc()->pagetable, sz, 0);
-    //debug
-    /*
-    printf("page fault log: va=%p, PTE=%p, pa=%p, &PTE=%p, PTE_S=%d", va, *pte, PTE2PA(*pte), pte, (*pte) & PTE_S);
-    if (*pte & PTE_V) printf(" V");
-    if (*pte & PTE_R) printf(" R");
-    if (*pte & PTE_W) printf(" W");
-    if (*pte & PTE_X) printf(" X");
-    if (*pte & PTE_U) printf(" U");
-    if (*pte & PTE_S) printf(" S");
-    printf("\n");
-    */
 
     if((*pte) & PTE_S)
     {
