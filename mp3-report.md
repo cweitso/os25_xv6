@@ -336,7 +336,7 @@ else if(r_scause() == 13 || r_scause() == 15)
   }
 ```
 在`kernel/paging.c`，從r_stval()得到page fault發生的記憶體位址`va`，再得到對應的page`sz`。呼叫uvmalloc會在`sz`的位址，allocate一個page大小的記憶體，並把新的PTE寫入到page table中
-新創建的page table必須有PTE flags: `PTE_U PTE_R PTE_W PTE_X`，其中`PTE_U PTE_R`在`uvmalloc`裡已會寫入，要額外傳入`PTE_W PTE_X`作為permission參數
+新創建的page table必須有PTE flags: `PTE_U PTE_R PTE_W PTE_X`
 ```c
 int handle_pgfault()
 {
