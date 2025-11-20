@@ -428,6 +428,126 @@ if (pte & PTE_S) printf(" S");
 ```
 
 # Bonus
+
+## Read-only Shared Page Fork Test
+
+### 測資考驗
+
+測試 fork 後 read-only shared page 的行為，驗證父子 process 是否有獨立的 read-only page 且包含正確的 PID。
+
+### 測資內容
+
+**Step 1: 父 process 初始化檢查**
+
+- 通過 `getpid()` 和 `ugetpid()` 獲取 PID
+- **檢查**：兩者返回值是否一致
+
+**Step 2: Fork 創建子 process**
+
+- 調用 `fork()` 創建子 process
+- **檢查**：fork 是否成功
+
+**Step 3: 子 process 驗證**
+
+- 獲取子 process 的 PID
+- **檢查 1**：`getpid()` 和 `ugetpid()` 是否一致
+- **檢查 2**：子 process PID 與父 process PID 不同
+- **檢查 3**：從 read-only page 讀到自己的 PID（而非父 process 的）
+
+**Step 4: 父 process 再次驗證**
+
+- 等待子 process 結束
+- **檢查**：父 process 的 PID 和 read-only page 內容未改變
+
+### 正確解答
+
+**Step 1: 父 process 初始化**
+
+```
+fork test starting
+parent pid: 3
+```
+
+**驗證**：
+
+- `getpid()` 返回 3
+- `ugetpid()` 返回 3（從 USYSCALL read-only page 讀取）
+- 兩者一致，read-only page 已正確映射和初始化
+
+**Step 2: Fork 後子 process 運行**
+
+```
+child pid: 4
+```
+
+**驗證**：
+
+- 子 process 的 `getpid()` 返回 4
+- 子 process 的 `ugetpid()` 返回 4
+- 讀到自己的 PID，而非父 process 的 PID 3
+
+**內存佈局解說 (並未實際 implement `vmprint()` 至實際 test case 中，僅為結構示意說明)**：
+
+```bash
+xv6 kernel is booting
+
+hart 2 starting
+hart 1 starting
+init: starting sh
+$ mp3_bonus_fork
+fork test starting
+parent pid: 3
+# Step 1: Parent process page table
+page table 0x0000000087f4e000
+  0: pte=0x0000000021fd2801 va=0x0000000000000000 pa=0x0000000087f4a000 V
+    0: pte=0x0000000021fd2401 va=0x0000000000000000 pa=0x0000000087f49000 V
+      0: pte=0x0000000021fd2c5b va=0x0000000000000000 pa=0x0000000087f4b000 V R X U
+      1: pte=0x0000000021fd2017 va=0x0000000000001000 pa=0x0000000087f48000 V R W U
+      2: pte=0x0000000021fd1c07 va=0x0000000000002000 pa=0x0000000087f47000 V R W
+      3: pte=0x0000000021fd18d7 va=0x0000000000003000 pa=0x0000000087f46000 V R W U
+  255: pte=0x0000000021fd3401 va=0x0000003fc0000000 pa=0x0000000087f4d000 V
+    511: pte=0x0000000021fd3001 va=0x0000003fffe00000 pa=0x0000000087f4c000 V
+      509: pte=0x0000000021fdc453 va=0x0000003fffffd000 pa=0x0000000087f71000 V R U
+      510: pte=0x0000000021fd78c7 va=0x0000003fffffe000 pa=0x0000000087f5e000 V R W
+      511: pte=0x0000000020001c4b va=0x0000003ffffff000 pa=0x0000000080007000 V R X
+
+child pid: 4
+# Step 2: Child process page table
+page table 0x0000000087f6e000
+  0: pte=0x0000000021fd4001 va=0x0000000000000000 pa=0x0000000087f50000 V
+    0: pte=0x0000000021fd4401 va=0x0000000000000000 pa=0x0000000087f51000 V
+      0: pte=0x0000000021fd805b va=0x0000000000000000 pa=0x0000000087f60000 V R X U
+      1: pte=0x0000000021fd4817 va=0x0000000000001000 pa=0x0000000087f52000 V R W U
+      2: pte=0x0000000021fd4c07 va=0x0000000000002000 pa=0x0000000087f53000 V R W
+      3: pte=0x0000000021fdb4d7 va=0x0000000000003000 pa=0x0000000087f6d000 V R W U
+  255: pte=0x0000000021fdbc01 va=0x0000003fc0000000 pa=0x0000000087f6f000 V
+    511: pte=0x0000000021fd7c01 va=0x0000003fffe00000 pa=0x0000000087f5f000 V
+      509: pte=0x0000000021fdc053 va=0x0000003fffffd000 pa=0x0000000087f70000 V R U
+      510: pte=0x0000000021fd3cc7 va=0x0000003fffffe000 pa=0x0000000087f4f000 V R W
+      511: pte=0x0000000020001c4b va=0x0000003ffffff000 pa=0x0000000080007000 V R X
+
+fork test: OK
+```
+
+```
+ex: 
+父 process:  VA 0x3fffffd000  →  PA 0x87f71000  →  [pid = 3]
+子 process:  VA 0x3fffffd000  →  PA 0x87f70000  →  [pid = 4]
+```
+
+p.s. 虛擬地址相同，但映射到不同物理頁面
+
+**Step 3: 父 process 最終驗證**
+
+```
+fork test: OK
+```
+
+**驗證**：
+
+- 父 process 的 `getpid()` 和 `ugetpid()` 仍返回 3
+- Fork 操作未破壞父 process 的 read-only page
+
 ## page fault on disk
 測試page fault若發生在disk要如何處理
 
