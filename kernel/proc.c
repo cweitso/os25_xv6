@@ -138,6 +138,7 @@ found:
   }
 
   // MP3: Allocate a USYSCALL page for vDSO
+  #ifdef LAB_PGTBL
   if ((p->usyscall = (struct usyscall *)kalloc()) == 0) {
     freeproc(p);  // 分配失敗，清理已分配的資源
     release(&p->lock);
@@ -146,6 +147,7 @@ found:
 
   // Initialize USYSCALL page with PID (process ID)
   p->usyscall->pid = p->pid; // 初始化 PID（此時 p->pid 已有值）
+  #endif
 
   // An empty user page table.
   p->pagetable = proc_pagetable(p);
@@ -177,9 +179,11 @@ freeproc(struct proc *p)
   p->trapframe = 0;
 
   // MP3: Free the USYSCALL page
+  #ifdef LAB_PGTBL
   if (p->usyscall)
     kfree((void *)p->usyscall);
   p->usyscall = 0;
+  #endif
 
   if (p->pagetable)
     proc_freepagetable(p->pagetable, p->sz);
@@ -230,6 +234,7 @@ proc_pagetable(struct proc *p)
 
   // MP3: Map the USYSCALL page just below TRAPFRAME
   // Read-only for user space (PTE_R | PTE_U)
+  #ifdef LAB_PGTBL
   if (mappages(pagetable, USYSCALL, PGSIZE,
                (uint64)(p->usyscall), PTE_R | PTE_U) < 0) {
     uvmunmap(pagetable, TRAMPOLINE, 1, 0);  // 清理 TRAMPOLINE 映射
@@ -237,6 +242,7 @@ proc_pagetable(struct proc *p)
     uvmfree(pagetable, 0);
     return 0;
   }
+  #endif
 
   return pagetable;
 }
@@ -250,8 +256,9 @@ void proc_freepagetable(pagetable_t pagetable, uint64 sz)
   uvmunmap(pagetable, TRAPFRAME, 1, 0);
 
   // MP3: Unmap the USYSCALL page
+  #ifdef LAB_PGTBL
   uvmunmap(pagetable, USYSCALL, 1, 0);
-
+  #endif
   uvmfree(pagetable, sz);
 }
 

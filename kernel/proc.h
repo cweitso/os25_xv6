@@ -121,5 +121,7 @@ struct proc
   char name[16];               // Process name (debugging)
   
   /* mp3 TODO */
+  #ifdef LAB_PGTBL
   struct usyscall *usyscall;   // MP3: Shared read-only page with process info
+  #endif
 };
