@@ -346,6 +346,42 @@ sys_open(void)
     return -1;
   }
 
+  if(ip->type == T_SYMLINK){
+    if(omode & O_NOFOLLOW){
+      iunlockput(ip);
+      end_op();
+      return -2;
+    }
+    // recursive go down symlink
+    //int depth = 1;
+    char symlink_name[MAXPATH];
+    int depth;
+    for(depth=1;depth<5;depth++){
+      readi(ip, 0, (uint64) symlink_name, 0, sizeof(symlink_name));
+      printf("symlink (%d): %s\n", depth, symlink_name);
+      iunlockput(ip);//unlock original ip
+      if((ip = namei(symlink_name)) == 0){// not exist
+        //iunlockput(ip);
+        end_op();
+        return -1;
+      }
+      ilock(ip);
+      if(ip->type == T_FILE){
+        break;// the bellow code will handle this file
+      }else if(ip->type == T_SYMLINK){
+        readi(ip, 0, (uint64) symlink_name, 0, sizeof(symlink_name));
+      }else{
+        iunlockput(ip);
+        end_op();
+        return -1;// T_DEVICE
+      }
+    }
+    if(depth == 5){// too deep, return -3 error
+      end_op();
+      return -3;
+    }
+  }
+
   if((f = filealloc()) == 0 || (fd = fdalloc(f)) < 0){
     if(f)
       fileclose(f);
@@ -353,7 +389,6 @@ sys_open(void)
     end_op();
     return -1;
   }
-
   if(ip->type == T_DEVICE){
     f->type = FD_DEVICE;
     f->major = ip->major;
@@ -445,16 +480,41 @@ sys_symlink(void)
 {
   // TODO: symbolic link
   // You should implement this symlink system call.
-  // char target[MAXPATH], path[MAXPATH];
-  // int fd;
-  // struct file *f;
-  // struct inode *ip;
+  char target[MAXPATH], path[MAXPATH], name[DIRSIZ];
+  struct inode *ip, *dp;
 
-  // if(argstr(0, target, MAXPATH) < 0 || argstr(1, path, MAXPATH) < 0)
-  //   return -1;
+  if(argstr(0, target, MAXPATH) < 0 || argstr(1, path, MAXPATH) < 0)
+    return -1;
+    
+  begin_op();
+  printf("sys_symlink start: %s, %s\n", target, path);
+  if((dp = nameiparent(path, name)) == 0){
+    end_op();
+    return 0;
+  }
   
-  panic("You should implement symlink system call.");
+  ilock(dp);
+  if((ip = ialloc(dp->dev, T_SYMLINK)) == 0){
+    iunlockput(dp);
+    end_op();
+    return 0;
+  }
 
+  ilock(ip);
+  ip->nlink = 1;
+  iupdate(ip);
+
+  if(dirlink(dp, name, ip->inum) < 0){
+    iunlockput(dp);
+    iunlockput(ip);
+    return 0;
+  }
+  iunlockput(dp);
+
+  // modify data block here
+  writei(ip, 0, (uint64) target, 0, sizeof(target));
+  iunlock(ip);
+  printf("sys_symlink end: %s, %s\n", target, path);
   return 0;
 }
 
