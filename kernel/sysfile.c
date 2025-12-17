@@ -507,13 +507,16 @@ sys_symlink(void)
   if(dirlink(dp, name, ip->inum) < 0){
     iunlockput(dp);
     iunlockput(ip);
+    end_op();
     return 0;
   }
-  iunlockput(dp);
 
   // modify data block here
   writei(ip, 0, (uint64) target, 0, sizeof(target));
+  iupdate(ip);
+  iunlock(dp);
   iunlock(ip);
+  end_op();
   printf("sys_symlink end: %s, %s\n", target, path);
   return 0;
 }
