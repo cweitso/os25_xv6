@@ -666,23 +666,48 @@ namex(char *path, int nameiparent, char *name)
   else
     ip = idup(myproc()->cwd);
 
+  int depth = 0;
   while((path = skipelem(path, name)) != 0){
     ilock(ip);
-    if(ip->type != T_DIR){
+    if(ip->type != T_DIR && ip->type != T_SYMLINK){
       iunlockput(ip);
       return 0;
     }
-    if(nameiparent && *path == '\0'){
-      // Stop one level early.
-      iunlock(ip);
-      return ip;
-    }
-    if((next = dirlookup(ip, name, 0)) == 0){
+    if(ip->type == T_DIR){// the original function
+      if(nameiparent && *path == '\0'){
+        // Stop one level early.
+        iunlock(ip);
+        return ip;
+      }
+      if((next = dirlookup(ip, name, 0)) == 0){
+        iunlockput(ip);
+        return 0;
+      }
       iunlockput(ip);
-      return 0;
+      ip = next;
+    }else if(ip->type == T_SYMLINK){
+      depth++;
+      if(depth >= 5){
+        iunlockput(ip);
+        return 0;
+      }
+      // assume already call begin_op() before
+      char symlink_name[MAXPATH];
+      readi(ip, 0, (uint64) symlink_name, 0, sizeof(symlink_name));
+      // concat the remaining path after symlink_name
+      int offset = 0;
+      while(symlink_name[offset] != '\0')offset++;
+      symlink_name[offset++] = '/';
+      for(int i=0;offset+i<MAXPATH;i++){
+        if(name[i] == '\0')break;
+        symlink_name[offset+i] = name[i];
+      }
+      printf("concat path=%s, name=%s\n", path, name);
+      path = symlink_name;
+      printf("concat path=%s\n", path);
+      iunlockput(ip);
+      ip = iget(ROOTDEV, ROOTINO);//go back to root
     }
-    iunlockput(ip);
-    ip = next;
   }
   if(nameiparent){
     iput(ip);
