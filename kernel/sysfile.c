@@ -358,7 +358,7 @@ sys_open(void)
     int depth;
     for(depth=1;depth<5;depth++){
       readi(ip, 0, (uint64) symlink_name, 0, sizeof(symlink_name));
-      printf("symlink (%d): %s\n", depth, symlink_name);
+      //printf("symlink (%d): %s\n", depth, symlink_name);
       iunlockput(ip);//unlock original ip
       if((ip = namei(symlink_name)) == 0){// not exist
         //iunlockput(ip);
@@ -487,7 +487,7 @@ sys_symlink(void)
     return -1;
     
   begin_op();
-  printf("sys_symlink start: %s, %s\n", target, path);
+  //printf("sys_symlink start: %s, %s\n", target, path);
   if((dp = nameiparent(path, name)) == 0){
     end_op();
     return 0;
@@ -517,7 +517,7 @@ sys_symlink(void)
   iunlock(dp);
   iunlock(ip);
   end_op();
-  printf("sys_symlink end: %s, %s\n", target, path);
+  //printf("sys_symlink end: %s, %s\n", target, path);
   return 0;
 }
 

@@ -702,9 +702,9 @@ namex(char *path, int nameiparent, char *name)
         if(name[i] == '\0')break;
         symlink_name[offset+i] = name[i];
       }
-      printf("concat path=%s, name=%s\n", path, name);
+      //printf("concat path=%s, name=%s\n", path, name);
       path = symlink_name;
-      printf("concat path=%s\n", path);
+      //printf("concat path=%s\n", path);
       iunlockput(ip);
       ip = iget(ROOTDEV, ROOTINO);//go back to root
     }
