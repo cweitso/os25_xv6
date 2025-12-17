@@ -369,7 +369,7 @@ sys_open(void)
       if(ip->type == T_FILE){
         break;// the bellow code will handle this file
       }else if(ip->type == T_SYMLINK){
-        readi(ip, 0, (uint64) symlink_name, 0, sizeof(symlink_name));
+        continue;
       }else{
         iunlockput(ip);
         end_op();
