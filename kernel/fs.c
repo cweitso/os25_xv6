@@ -388,6 +388,7 @@ bmap(struct inode *ip, uint bn)
   uint addr, *a;
   struct buf *bp;
 
+  // 1. 處理 direct blocks
   if(bn < NDIRECT){
     if((addr = ip->addrs[bn]) == 0){
       addr = balloc(ip->dev);
@@ -399,6 +400,7 @@ bmap(struct inode *ip, uint bn)
   }
   bn -= NDIRECT;
 
+  // 2. 處理 singly-indirect block
   if(bn < NINDIRECT){
     // Load indirect block, allocating if necessary.
     if((addr = ip->addrs[NDIRECT]) == 0){
@@ -419,6 +421,43 @@ bmap(struct inode *ip, uint bn)
     brelse(bp);
     return addr;
   }
+  bn -= NINDIRECT;
+  
+    // 3. New Added：處理 doubly-indirect blocks
+  if(bn < NDOUBLY * NINDIRECT * NINDIRECT){
+    // 計算是第幾個 doubly-indirect block
+    int doubly_index = bn / (NINDIRECT * NINDIRECT);
+    bn %= (NINDIRECT * NINDIRECT);
+
+    // 載入 doubly-indirect block
+    if((addr = ip->addrs[NDIRECT + 1 + doubly_index]) == 0){
+      addr = balloc(ip->dev);
+      ip->addrs[NDIRECT + 1 + doubly_index] = addr;
+    }
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+
+    // 計算是第幾個 indirect block
+    int indirect_index = bn / NINDIRECT;
+    if((addr = a[indirect_index]) == 0){
+      addr = balloc(ip->dev);
+      a[indirect_index] = addr;
+      log_write(bp);
+    }
+    brelse(bp);
+
+    // 載入 indirect block，找到 data block
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+    int data_index = bn % NINDIRECT;
+    if((addr = a[data_index]) == 0){
+      addr = balloc(ip->dev);
+      a[data_index] = addr;
+      log_write(bp);
+    }
+    brelse(bp);
+    return addr;
+  }
 
   panic("bmap: out of range");
 }
@@ -431,10 +470,11 @@ itrunc(struct inode *ip)
   // TODO: Large Files
   // You should modify itruc(),
   // so that it can handle doubly indrect inode.
-  int i, j;
-  struct buf *bp;
-  uint *a;
+  int i, j, k; // 新增 k
+  struct buf *bp, *bp2; // 新增 bp2
+  uint *a, *a2; // 新增 a2
 
+  // 1. 釋放 direct blocks
   for(i = 0; i < NDIRECT; i++){
     if(ip->addrs[i]){
       bfree(ip->dev, ip->addrs[i]);
@@ -442,6 +482,7 @@ itrunc(struct inode *ip)
     }
   }
 
+  // 2. 釋放 singly-indirect block
   if(ip->addrs[NDIRECT]){
     bp = bread(ip->dev, ip->addrs[NDIRECT]);
     a = (uint*)bp->data;
@@ -452,6 +493,33 @@ itrunc(struct inode *ip)
     brelse(bp);
     bfree(ip->dev, ip->addrs[NDIRECT]);
     ip->addrs[NDIRECT] = 0;
+  }
+
+  // 3. New Added：釋放 doubly-indirect blocks
+  for(i = 0; i < NDOUBLY; i++){
+    if(ip->addrs[NDIRECT + 1 + i]){
+      bp = bread(ip->dev, ip->addrs[NDIRECT + 1 + i]);
+      a = (uint*)bp->data;
+
+      // 遍歷所有 indirect blocks
+      for(j = 0; j < NINDIRECT; j++){
+        if(a[j]){
+          bp2 = bread(ip->dev, a[j]);
+          a2 = (uint*)bp2->data;
+
+          // 釋放所有 data blocks
+          for(k = 0; k < NINDIRECT; k++){
+            if(a2[k])
+              bfree(ip->dev, a2[k]);
+          }
+          brelse(bp2);
+          bfree(ip->dev, a[j]);  // 釋放 indirect block
+        }
+      }
+      brelse(bp);
+      bfree(ip->dev, ip->addrs[NDIRECT + 1 + i]);  // 釋放 doubly-indirect block
+      ip->addrs[NDIRECT + 1 + i] = 0;
+    }
   }
 
   ip->size = 0;

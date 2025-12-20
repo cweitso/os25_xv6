@@ -26,9 +26,11 @@ struct superblock {
 
 // TODO: bigfile
 // You may need to modify these.
-#define NDIRECT 12
-#define NINDIRECT (BSIZE / sizeof(uint))
-#define MAXFILE (NDIRECT + NINDIRECT)
+#define NDIRECT 10 // from 12 to 10
+#define NINDIRECT (BSIZE / sizeof(uint)) // 256 in total
+// #define MAXFILE (NDIRECT + NINDIRECT) : 268 in total
+#define NDOUBLY 2 // New Added：2 個 doubly-indirect
+#define MAXFILE (NDIRECT + NINDIRECT +  NDOUBLY * NINDIRECT * NINDIRECT) // 131338 in total
 
 // On-disk inode structure
 struct dinode {
@@ -37,7 +39,10 @@ struct dinode {
   short minor;          // Minor device number (T_DEVICE only)
   short nlink;          // Number of links to inode in file system
   uint size;            // Size of file (bytes)
-  uint addrs[NDIRECT+1];   // Data block addresses
+  uint addrs[NDIRECT+1+NDOUBLY];   // Data block addresses
+  // addrs[0-9]: direct
+  // addrs[10]: singly-indirect
+  // addrs[11-12]: doubly-indirect
 };
 
 // Inodes per block.

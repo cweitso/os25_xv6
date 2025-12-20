@@ -86,12 +86,12 @@ sys_write(void)
   int n;
   uint64 p;
   
-  argaddr(1, &p);
-  argint(2, &n);
-  if(argfd(0, 0, &f) < 0)
+  argaddr(1, &p); // 取得 user buffer address
+  argint(2, &n); // 取得要寫入的 byte 數
+  if(argfd(0, 0, &f) < 0) // 取得 file descriptor，並轉換成 struct file*
     return -1;
 
-  return filewrite(f, p, n);
+  return filewrite(f, p, n); // 執行實際寫入
 }
 
 uint64

@@ -136,7 +136,7 @@ filewrite(struct file *f, uint64 addr, int n)
 {
   int r, ret = 0;
 
-  if(f->writable == 0)
+  if(f->writable == 0) // 確認可寫入與否
     return -1;
 
   if(f->type == FD_PIPE){
@@ -145,22 +145,22 @@ filewrite(struct file *f, uint64 addr, int n)
     if(f->major < 0 || f->major >= NDEV || !devsw[f->major].write)
       return -1;
     ret = devsw[f->major].write(1, addr, n);
-  } else if(f->type == FD_INODE){
+  } else if(f->type == FD_INODE){ // 一般的寫入 file（存在 disk 上的）
     // write a few blocks at a time to avoid exceeding
     // the maximum log transaction size, including
     // i-node, indirect block, allocation blocks,
     // and 2 blocks of slop for non-aligned writes.
     // this really belongs lower down, since writei()
     // might be writing a device like the console.
-    int max = ((MAXOPBLOCKS-1-1-2) / 2) * BSIZE;
-    int i = 0;
-    while(i < n){
+    int max = ((MAXOPBLOCKS-1-1-2) / 2) * BSIZE; // 一次 transaction 最多寫入的 byte 數
+    int i = 0; // 已寫入的 byte 數
+    while(i < n){ // n 為要寫入的 byte 數
       int n1 = n - i;
-      if(n1 > max)
+      if(n1 > max) // 如果剩餘量超過 max，就只寫 max
         n1 = max;
 
-      begin_op();
-      ilock(f->ip);
+      begin_op(); // Transaction start
+      ilock(f->ip); // Ensure 只有一個 P 可以操作這個 inode
       if ((r = writei(f->ip, 1, addr + i, f->off, n1)) > 0)
         f->off += r;
       iunlock(f->ip);
