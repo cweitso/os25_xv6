@@ -430,6 +430,206 @@ itrunc(struct inode *ip)
 
 # Implementations
 ## Part 1: Large Files
+實作簡要：
+
+透過新增 doubly-indirect blocks 來擴展 xv6 檔案系統的最大檔案大小，使其能支援至少 66,666 個 data blocks。
+
+修改策略：
+
+- 將原本的 12 個 direct blocks 減少為 10 個
+- 保留 1 個 singly-indirect block
+- 新增 2 個 doubly-indirect blocks
+- 總容量：10 + 256 + 2 × 256 × 256 = 131,338 blocks
+
+`kernel/fs.h`
+
+定義新的常數與結構：
+
+```c
+// from 12 to 10
+#define NDIRECT 10 
+// 256 in total
+#define NINDIRECT (BSIZE / sizeof(uint)) 
+// New Added：2 個 doubly-indirect
+#define NDOUBLY 2 
+#define MAXFILE (NDIRECT + NINDIRECT +  NDOUBLY * NINDIRECT * NINDIRECT) // 131338 in total
+
+// On-disk inode structure
+struct dinode {
+  short type;           // File type
+  short major;          // Major device number (T_DEVICE only)
+  short minor;          // Minor device number (T_DEVICE only)
+  short nlink;          // Number of links to inode in file system
+  uint size;            // Size of file (bytes)
+  uint addrs[NDIRECT+1+NDOUBLY];   // Data block addresses
+  // addrs[0-9]: direct
+  // addrs[10]: singly-indirect
+  // addrs[11-12]: doubly-indirect
+};
+```
+
+`kernel/file.h`
+
+同步更新 in-memory inode 結構：
+
+```c
+struct inode {
+  // ... 其他無關的先省略
+  uint addrs[NDIRECT+1+NDOUBLY]; 
+};
+```
+
+`kernel/fs.c` - `bmap()`
+
+新增處理 doubly-indirect blocks 的邏輯：
+
+```c
+static uint
+bmap(struct inode *ip, uint bn)
+{
+  uint addr, *a;
+  struct buf *bp;
+
+  // 1. 處理 direct blocks
+  if(bn < NDIRECT){
+    if((addr = ip->addrs[bn]) == 0){
+      addr = balloc(ip->dev);
+      if(addr == 0)
+        return 0;
+      ip->addrs[bn] = addr;
+    }
+    return addr;
+  }
+  bn -= NDIRECT;
+
+  // 2. 處理 singly-indirect block
+  if(bn < NINDIRECT){
+    // Load indirect block, allocating if necessary.
+    if((addr = ip->addrs[NDIRECT]) == 0){
+      addr = balloc(ip->dev);
+      if(addr == 0)
+        return 0;
+      ip->addrs[NDIRECT] = addr;
+    }
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+    if((addr = a[bn]) == 0){
+      addr = balloc(ip->dev);
+      if(addr){
+        a[bn] = addr;
+        log_write(bp);
+      }
+    }
+    brelse(bp);
+    return addr;
+  }
+  bn -= NINDIRECT;
+
+  // 3. New Added：處理 doubly-indirect blocks
+  if(bn < NDOUBLY * NINDIRECT * NINDIRECT){
+    // 計算是第幾個 doubly-indirect block
+    int doubly_index = bn / (NINDIRECT * NINDIRECT);
+    bn %= (NINDIRECT * NINDIRECT);
+
+    // 載入 doubly-indirect block
+    if((addr = ip->addrs[NDIRECT + 1 + doubly_index]) == 0){
+      addr = balloc(ip->dev);
+      ip->addrs[NDIRECT + 1 + doubly_index] = addr;
+    }
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+
+    // 計算是第幾個 indirect block
+    int indirect_index = bn / NINDIRECT;
+    if((addr = a[indirect_index]) == 0){
+      addr = balloc(ip->dev);
+      a[indirect_index] = addr;
+      log_write(bp);
+    }
+    brelse(bp);
+
+    // 載入 indirect block，找到 data block
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+    int data_index = bn % NINDIRECT;
+    if((addr = a[data_index]) == 0){
+      addr = balloc(ip->dev);
+      a[data_index] = addr;
+      log_write(bp);
+    }
+    brelse(bp);
+    return addr;
+  }
+
+  panic("bmap: out of range");
+}
+```
+
+`kernel/fs.c` - `itrunc()`
+
+新增釋放 doubly-indirect blocks 的邏輯：
+
+```c
+void
+itrunc(struct inode *ip)
+{
+  int i, j, k; // 新增 k
+  struct buf *bp, *bp2; // 新增 bp2
+  uint *a, *a2; // 新增 a2
+
+  // 1. 釋放 direct blocks
+  for(i = 0; i < NDIRECT; i++){
+    if(ip->addrs[i]){
+      bfree(ip->dev, ip->addrs[i]);
+      ip->addrs[i] = 0;
+    }
+  }
+
+  // 2. 釋放 singly-indirect block
+  if(ip->addrs[NDIRECT]){
+    bp = bread(ip->dev, ip->addrs[NDIRECT]);
+    a = (uint*)bp->data;
+    for(j = 0; j < NINDIRECT; j++){
+      if(a[j])
+        bfree(ip->dev, a[j]);
+    }
+    brelse(bp);
+    bfree(ip->dev, ip->addrs[NDIRECT]);
+    ip->addrs[NDIRECT] = 0;
+  }
+
+  // 3. New Added：釋放 doubly-indirect blocks
+  for(i = 0; i < NDOUBLY; i++){
+    if(ip->addrs[NDIRECT + 1 + i]){
+      bp = bread(ip->dev, ip->addrs[NDIRECT + 1 + i]);
+      a = (uint*)bp->data;
+
+      // 遍歷所有 indirect blocks
+      for(j = 0; j < NINDIRECT; j++){
+        if(a[j]){
+          bp2 = bread(ip->dev, a[j]);
+          a2 = (uint*)bp2->data;
+
+          // 釋放所有 data blocks
+          for(k = 0; k < NINDIRECT; k++){
+            if(a2[k])
+              bfree(ip->dev, a2[k]);
+          }
+          brelse(bp2);
+          bfree(ip->dev, a[j]);  // 釋放 indirect block
+        }
+      }
+      brelse(bp);
+      bfree(ip->dev, ip->addrs[NDIRECT + 1 + i]);  // 釋放 doubly-indirect block
+      ip->addrs[NDIRECT + 1 + i] = 0;
+    }
+  }
+
+  ip->size = 0;
+  iupdate(ip);
+}
+```
+
 ## Part 2:  Symbolic Links to Files
 實作簡要:
 - 在`sys_symlink`，把新增的symlink寫到一個inode的data block裡
